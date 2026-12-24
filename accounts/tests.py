@@ -1,10 +1,10 @@
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import authenticate, get_user_model
 from django.core import mail
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase
@@ -163,6 +163,88 @@ class UserAdminTests(TestCase):
         user = User.objects.get(email="new.tutor@example.com")
         self.assertTrue(TutorProfile.objects.filter(user=user).exists())
 
+    def test_admin_can_edit_student_date_of_birth(self):
+        student = User.objects.create_user(
+            email="student@example.com",
+            role=User.Role.STUDENT,
+            first_name="Casey",
+            last_name="Student",
+        )
+        profile = StudentProfile.objects.get(user=student)
+
+        response = self.client.post(
+            reverse("admin:accounts_studentprofile_change", args=(profile.pk,)),
+            {
+                "user": student.pk,
+                "date_of_birth": "2000-01-01",
+                "_save": "Save",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        profile.refresh_from_db()
+        self.assertEqual(profile.date_of_birth, date(2000, 1, 1))
+
+
+class StudentProfileAgeTests(TestCase):
+    def test_age_on_day_before_on_and_after_13th_birthday(self):
+        profile = StudentProfile(date_of_birth=date(2013, 6, 15))
+        cases = (
+            (date(2026, 6, 14), 12, True),
+            (date(2026, 6, 15), 13, True),
+            (date(2026, 6, 16), 13, True),
+        )
+
+        for today, expected_age, expected_minor in cases:
+            with self.subTest(today=today):
+                with patch("accounts.models.timezone.localdate", return_value=today):
+                    self.assertEqual(profile.age, expected_age)
+                    self.assertEqual(profile.is_minor, expected_minor)
+
+    def test_age_on_day_before_on_and_after_18th_birthday(self):
+        profile = StudentProfile(date_of_birth=date(2008, 6, 15))
+        cases = (
+            (date(2026, 6, 14), 17, True),
+            (date(2026, 6, 15), 18, False),
+            (date(2026, 6, 16), 18, False),
+        )
+
+        for today, expected_age, expected_minor in cases:
+            with self.subTest(today=today):
+                with patch("accounts.models.timezone.localdate", return_value=today):
+                    self.assertEqual(profile.age, expected_age)
+                    self.assertEqual(profile.is_minor, expected_minor)
+
+    def test_february_29_birthday_is_march_1_in_non_leap_years(self):
+        profile = StudentProfile(date_of_birth=date(2008, 2, 29))
+        cases = (
+            (date(2024, 2, 28), 15),
+            (date(2024, 2, 29), 16),
+            (date(2025, 2, 28), 16),
+            (date(2025, 3, 1), 17),
+        )
+
+        for today, expected_age in cases:
+            with self.subTest(today=today):
+                with patch("accounts.models.timezone.localdate", return_value=today):
+                    self.assertEqual(profile.age, expected_age)
+
+    def test_missing_date_is_minor_and_invalid_dates_fail_validation(self):
+        profile = StudentProfile(date_of_birth=None)
+        self.assertIsNone(profile.age)
+        self.assertTrue(profile.is_minor)
+
+        invalid_dates = (
+            (date(2026, 6, 2), date(2026, 6, 1)),
+            (date(1925, 6, 1), date(2026, 6, 1)),
+        )
+        for date_of_birth, today in invalid_dates:
+            with self.subTest(date_of_birth=date_of_birth):
+                profile.date_of_birth = date_of_birth
+                with patch("accounts.models.timezone.localdate", return_value=today):
+                    with self.assertRaises(ValidationError):
+                        profile.clean()
+
 
 class RegistrationTests(TestCase):
     def registration_data(self, **overrides):
@@ -171,6 +253,7 @@ class RegistrationTests(TestCase):
             "last_name": "Example",
             "email": "casey@example.com",
             "role": User.Role.STUDENT,
+            "date_of_birth": "2000-01-01",
             "password": "Quiet-Mountain-78-Cloud!",
             "password_confirmation": "Quiet-Mountain-78-Cloud!",
         }
@@ -248,6 +331,72 @@ class RegistrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(User.objects.filter(email="casey@example.com").exists())
+
+    def test_student_registration_requires_date_of_birth(self):
+        data = self.registration_data()
+        data.pop("date_of_birth")
+
+        response = self.client.post(reverse("accounts:register"), data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(email="casey@example.com").exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_under_13_registration_creates_nothing_and_sends_no_email(self):
+        today = timezone.localdate()
+        date_of_birth = date(today.year - 12, 1, 1)
+        email = "young.student@example.com"
+
+        response = self.client.post(
+            reverse("accounts:register"),
+            self.registration_data(
+                email=email,
+                date_of_birth=date_of_birth.isoformat(),
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "parent or guardian")
+        self.assertFalse(User.objects.filter(email=email).exists())
+        self.assertEqual(StudentProfile.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_registration_rejects_future_and_over_100_birthdays(self):
+        today = timezone.localdate()
+        invalid_dates = (
+            ("future@example.com", today + timedelta(days=1)),
+            ("centenarian@example.com", date(today.year - 101, 1, 1)),
+        )
+        for email, date_of_birth in invalid_dates:
+            with self.subTest(date_of_birth=date_of_birth):
+                response = self.client.post(
+                    reverse("accounts:register"),
+                    self.registration_data(
+                        email=email,
+                        date_of_birth=date_of_birth.isoformat(),
+                    ),
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(User.objects.filter(email=email).exists())
+        self.assertEqual(StudentProfile.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_tutors_and_parents_ignore_date_of_birth(self):
+        for role in (User.Role.TUTOR, User.Role.PARENT):
+            with self.subTest(role=role):
+                email = f"{role.lower()}@example.com"
+                response = self.client.post(
+                    reverse("accounts:register"),
+                    self.registration_data(
+                        email=email,
+                        role=role,
+                        date_of_birth="not-a-date",
+                    ),
+                )
+
+                self.assertEqual(response.status_code, 302)
+                user = User.objects.get(email=email)
+                self.assertFalse(StudentProfile.objects.filter(user=user).exists())
 
     def test_verification_link_is_valid_once(self):
         user = self.create_unverified_user()

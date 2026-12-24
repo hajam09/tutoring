@@ -8,6 +8,7 @@ from django.views.generic import TemplateView
 
 from .forms import RegistrationForm, ResendVerificationForm
 from .mixins import RoleRequiredMixin
+from .models import StudentProfile
 from .verification import (
     EMAIL_VERIFICATION_MAX_AGE,
     EMAIL_VERIFICATION_RESEND_COOLDOWN,
@@ -22,7 +23,12 @@ def register(request):
     if request.method == "POST":
         form = RegistrationForm(request.POST)
         if form.is_valid():
-            user = form.save()
+            with transaction.atomic():
+                user = form.save()
+                if user.role == User.Role.STUDENT:
+                    profile = StudentProfile.objects.get(user=user)
+                    profile.date_of_birth = form.cleaned_data["date_of_birth"]
+                    profile.save(update_fields=["date_of_birth", "updated_at"])
             send_verification_email(request, user)
             return redirect("accounts:check_email")
     else:

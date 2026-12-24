@@ -6,7 +6,7 @@ from django.contrib.auth.forms import (
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
-from .models import User
+from .models import StudentProfile, User
 
 
 class RegistrationForm(forms.ModelForm):
@@ -18,6 +18,11 @@ class RegistrationForm(forms.ModelForm):
             (User.Role.STUDENT, "Student"),
             (User.Role.PARENT, "Parent"),
         )
+    )
+    date_of_birth = forms.CharField(
+        required=False,
+        help_text="Required for student accounts only.",
+        widget=forms.DateInput(attrs={"type": "date"}),
     )
     password = forms.CharField(widget=forms.PasswordInput)
     password_confirmation = forms.CharField(widget=forms.PasswordInput)
@@ -37,6 +42,25 @@ class RegistrationForm(forms.ModelForm):
         if User.objects.filter(email__iexact=email).exists():
             raise ValidationError("An account with this email address already exists.")
         return email
+
+    def clean_date_of_birth(self):
+        if self.cleaned_data.get("role") != User.Role.STUDENT:
+            return None
+
+        date_of_birth = forms.DateField(required=True).clean(
+            self.cleaned_data["date_of_birth"]
+        )
+        profile = StudentProfile(date_of_birth=date_of_birth)
+        try:
+            profile.clean()
+        except ValidationError as error:
+            raise ValidationError(error.message_dict["date_of_birth"]) from error
+
+        if profile.age < 13:
+            raise ValidationError(
+                "Students under 13 must ask a parent or guardian to register them."
+            )
+        return date_of_birth
 
     def clean(self):
         cleaned_data = super().clean()

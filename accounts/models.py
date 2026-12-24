@@ -1,5 +1,9 @@
+from datetime import date
+
 from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 
@@ -102,6 +106,39 @@ class StudentProfile(BaseModel):
         on_delete=models.CASCADE,
         related_name="student_profile",
     )
+    date_of_birth = models.DateField(null=True, blank=True)
+
+    @property
+    def age(self):
+        if self.date_of_birth is None:
+            return None
+
+        today = timezone.localdate()
+        try:
+            birthday = self.date_of_birth.replace(year=today.year)
+        except ValueError:
+            birthday = date(today.year, 3, 1)
+        return today.year - self.date_of_birth.year - (today < birthday)
+
+    @property
+    def is_minor(self):
+        age = self.age
+        return age is None or age < 18
+
+    def clean(self):
+        super().clean()
+        if self.date_of_birth is None:
+            return
+
+        today = timezone.localdate()
+        if self.date_of_birth > today:
+            raise ValidationError(
+                {"date_of_birth": _("Date of birth cannot be in the future.")}
+            )
+        if self.age > 100:
+            raise ValidationError(
+                {"date_of_birth": _("Age cannot be greater than 100 years.")}
+            )
 
 
 class ParentProfile(BaseModel):
