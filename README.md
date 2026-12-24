@@ -24,5 +24,5 @@
    ```
 
 The project uses SQLite by default. Set `DATABASE_URL` to configure another
-database. Initial migrations are intentionally not run; define the custom user
-model before the first migration.
+database. Run `python manage.py migrate` to create the database tables. With
+`DEBUG=True`, verification emails are printed to the development server console.

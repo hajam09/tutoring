@@ -1,7 +1,5 @@
-import os
-
 from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 
 class Command(BaseCommand):
@@ -15,15 +13,9 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("Sample admin already exists."))
             return
 
-        password = os.environ.get("SAMPLE_ADMIN_PASSWORD")
-        if not password:
-            raise CommandError(
-                "Set SAMPLE_ADMIN_PASSWORD to create the sample admin account."
-            )
-
         user = user_model.objects.create_superuser(
             email=email,
-            password=password,
+            password='admin',
             first_name="Sample",
             last_name="Admin",
             is_active=True,

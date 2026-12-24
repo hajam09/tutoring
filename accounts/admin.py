@@ -12,6 +12,7 @@ class UserAdmin(DjangoUserAdmin):
         (None, {"fields": ("email", "password")}),
         (_("Personal info"), {"fields": ("first_name", "last_name")}),
         (_("Role"), {"fields": ("role",)}),
+        (_("Email verification"), {"fields": ("email_verified_at",)}),
         (
             _("Permissions"),
             {
@@ -45,6 +46,7 @@ class UserAdmin(DjangoUserAdmin):
     )
     form = UserChangeForm
     add_form = UserCreationForm
+    readonly_fields = ("email_verified_at",)
     list_display = ("email", "first_name", "last_name", "role", "is_staff")
     list_filter = ("role", "is_staff", "is_superuser", "is_active", "groups")
     search_fields = ("email", "first_name", "last_name")

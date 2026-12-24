@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block title %}Invalid verification link | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Invalid or expired link</h1>
+    <p>This verification link is invalid, expired, or has already been used.</p>
+    <p><a href="{% url 'accounts:resend_verification' %}">Request another verification email</a></p>
+{% endblock %}

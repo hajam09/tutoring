@@ -70,6 +70,8 @@ class User(AbstractUser, BaseModel):
     username = None
     email = models.EmailField(_("email address"), unique=True)
     role = models.CharField(max_length=7, choices=Role.choices)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
+    email_verification_sent_at = models.DateTimeField(null=True, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["first_name", "last_name"]
@@ -80,3 +82,31 @@ class User(AbstractUser, BaseModel):
         if self.email:
             self.email = self.email.strip().lower()
         return super().save(*args, **kwargs)
+
+    @property
+    def is_email_verified(self):
+        return self.is_superuser or self.email_verified_at is not None
+
+
+class TutorProfile(BaseModel):
+    user = models.OneToOneField(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="tutor_profile",
+    )
+
+
+class StudentProfile(BaseModel):
+    user = models.OneToOneField(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="student_profile",
+    )
+
+
+class ParentProfile(BaseModel):
+    user = models.OneToOneField(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="parent_profile",
+    )
