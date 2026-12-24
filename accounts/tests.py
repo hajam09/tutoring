@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -11,8 +12,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
-from .decorators import verified_email_required
-from .mixins import VerifiedEmailRequiredMixin
+from .decorators import role_required, verified_email_required
+from .mixins import RoleRequiredMixin, VerifiedEmailRequiredMixin
 from .models import ParentProfile, StudentProfile, TutorProfile
 from .verification import create_verification_token
 
@@ -351,3 +352,226 @@ class VerifiedEmailAccessTests(TestCase):
 
         with self.assertRaises(PermissionDenied):
             ProtectedClassView.as_view()(request)
+
+
+@role_required(User.Role.TUTOR)
+def tutor_only_view(request):
+    return HttpResponse("tutor only")
+
+
+class TutorOnlyView(RoleRequiredMixin, View):
+    allowed_roles = (User.Role.TUTOR,)
+
+    def get(self, request):
+        return HttpResponse("tutor only")
+
+
+class AuthenticationAndDashboardTests(TestCase):
+    password = "Winding-River-62-Lantern!"
+
+    def create_user(self, role=User.Role.STUDENT, email="person@example.com"):
+        return User.objects.create_user(
+            email=email,
+            role=role,
+            password=self.password,
+            first_name="Casey",
+            last_name=role.title(),
+        )
+
+    def login(self, user, **extra_data):
+        data = {
+            "username": user.email,
+            "password": self.password,
+        }
+        data.update(extra_data)
+        return self.client.post(
+            reverse("accounts:login"),
+            data,
+            follow=True,
+        )
+
+    def test_login_accepts_correct_and_mixed_case_email(self):
+        user = self.create_user()
+
+        response = self.login(user)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "accounts/student_dashboard.html")
+
+        self.client.logout()
+        response = self.client.post(
+            reverse("accounts:login"),
+            {
+                "username": "PERSON@Example.COM",
+                "password": self.password,
+            },
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "accounts/student_dashboard.html")
+
+    def test_login_rejects_wrong_password(self):
+        user = self.create_user()
+        response = self.client.post(
+            reverse("accounts:login"),
+            {"username": user.email, "password": "wrong-password"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+    def test_login_redirects_each_role_to_its_dashboard(self):
+        role_templates = {
+            User.Role.TUTOR: "accounts/tutor_dashboard.html",
+            User.Role.STUDENT: "accounts/student_dashboard.html",
+            User.Role.PARENT: "accounts/parent_dashboard.html",
+        }
+        for role, template in role_templates.items():
+            with self.subTest(role=role):
+                user = self.create_user(role=role, email=f"{role.lower()}@example.com")
+                response = self.login(user)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, template)
+                self.assertContains(response, user.get_full_name())
+                self.client.logout()
+
+    def test_admin_login_redirects_to_admin(self):
+        admin = User.objects.create_superuser(
+            email="admin@example.com",
+            password=self.password,
+            first_name="Site",
+            last_name="Admin",
+        )
+
+        response = self.login(admin)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request["PATH_INFO"], reverse("admin:index"))
+
+    def test_external_next_url_is_ignored(self):
+        user = self.create_user()
+        response = self.client.post(
+            reverse("accounts:login"),
+            {
+                "username": user.email,
+                "password": self.password,
+                "next": "https://attacker.example/",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("accounts:dashboard"))
+
+    def test_logout_rejects_get_and_accepts_post(self):
+        user = self.create_user()
+        self.client.force_login(user)
+
+        get_response = self.client.get(reverse("accounts:logout"))
+        self.assertEqual(get_response.status_code, 405)
+
+        post_response = self.client.post(reverse("accounts:logout"))
+        self.assertEqual(post_response.status_code, 302)
+        dashboard_response = self.client.get(
+            reverse("accounts:student_dashboard")
+        )
+        self.assertEqual(dashboard_response.status_code, 302)
+        self.assertIn(reverse("accounts:login"), dashboard_response["Location"])
+
+    def test_cross_role_dashboard_is_forbidden_and_unverified_banner_is_shown(self):
+        user = self.create_user(role=User.Role.STUDENT)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("accounts:tutor_dashboard"))
+
+        self.assertEqual(response.status_code, 403)
+        own_dashboard = self.client.get(reverse("accounts:student_dashboard"))
+        self.assertEqual(own_dashboard.status_code, 200)
+        self.assertContains(own_dashboard, "Your email address is not verified.")
+        self.assertContains(
+            own_dashboard,
+            reverse("accounts:resend_verification"),
+        )
+
+    def test_logged_out_user_is_sent_to_login_from_dashboard(self):
+        response = self.client.get(reverse("accounts:tutor_dashboard"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("accounts:login"), response["Location"])
+
+    def test_role_decorator_and_mixin_forbid_other_roles(self):
+        user = self.create_user(role=User.Role.STUDENT)
+        request = RequestFactory().get("/tutor-only/")
+        request.user = user
+
+        with self.assertRaises(PermissionDenied):
+            tutor_only_view(request)
+        with self.assertRaises(PermissionDenied):
+            TutorOnlyView.as_view()(request)
+
+    def test_password_change_uses_django_auth_view(self):
+        user = self.create_user()
+        self.client.force_login(user)
+        new_password = "New-Mountain-58-Window!"
+
+        response = self.client.post(
+            reverse("accounts:password_change"),
+            {
+                "old_password": self.password,
+                "new_password1": new_password,
+                "new_password2": new_password,
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "accounts/password_change_done.html")
+        self.assertIsNotNone(authenticate(email=user.email, password=new_password))
+
+    def test_password_reset_flow_and_reused_link(self):
+        user = self.create_user()
+        reset_url = reverse("accounts:password_reset")
+
+        response = self.client.post(
+            reset_url,
+            {"email": user.email},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "accounts/password_reset_done.html")
+        self.assertEqual(len(mail.outbox), 1)
+
+        missing_response = self.client.post(
+            reset_url,
+            {"email": "missing@example.com"},
+            follow=True,
+        )
+        self.assertEqual(response.content, missing_response.content)
+
+        reset_link = re.search(
+            r"http://testserver/accounts/reset/[^\s]+",
+            mail.outbox[0].body,
+        ).group(0)
+        confirm_response = self.client.get(reset_link, follow=True)
+        self.assertEqual(confirm_response.status_code, 200)
+        self.assertContains(confirm_response, 'name="new_password1"')
+
+        confirm_path = confirm_response.request["PATH_INFO"]
+        new_password = "Fresh-Ocean-94-Lantern!"
+        complete_response = self.client.post(
+            confirm_path,
+            {
+                "new_password1": new_password,
+                "new_password2": new_password,
+            },
+            follow=True,
+        )
+        self.assertEqual(complete_response.status_code, 200)
+        self.assertTemplateUsed(
+            complete_response,
+            "accounts/password_reset_complete.html",
+        )
+        self.assertIsNotNone(authenticate(email=user.email, password=new_password))
+
+        reused_response = self.client.get(reset_link)
+        self.assertEqual(reused_response.status_code, 200)
+        self.assertFalse(reused_response.context["validlink"])

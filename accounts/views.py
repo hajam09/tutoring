@@ -1,10 +1,13 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.views.generic import TemplateView
 
 from .forms import RegistrationForm, ResendVerificationForm
+from .mixins import RoleRequiredMixin
 from .verification import (
     EMAIL_VERIFICATION_MAX_AGE,
     EMAIL_VERIFICATION_RESEND_COOLDOWN,
@@ -87,3 +90,36 @@ def resend_verification(request):
         form = ResendVerificationForm()
 
     return render(request, "accounts/resend_verification.html", {"form": form})
+
+
+@login_required
+def dashboard_redirect(request):
+    dashboard_names = {
+        User.Role.TUTOR: "accounts:tutor_dashboard",
+        User.Role.STUDENT: "accounts:student_dashboard",
+        User.Role.PARENT: "accounts:parent_dashboard",
+    }
+    if request.user.role == User.Role.ADMIN:
+        return redirect("admin:index")
+
+    dashboard_name = dashboard_names.get(request.user.role)
+    if dashboard_name is None:
+        from django.core.exceptions import PermissionDenied
+
+        raise PermissionDenied
+    return redirect(dashboard_name)
+
+
+class TutorDashboardView(RoleRequiredMixin, TemplateView):
+    allowed_roles = (User.Role.TUTOR,)
+    template_name = "accounts/tutor_dashboard.html"
+
+
+class StudentDashboardView(RoleRequiredMixin, TemplateView):
+    allowed_roles = (User.Role.STUDENT,)
+    template_name = "accounts/student_dashboard.html"
+
+
+class ParentDashboardView(RoleRequiredMixin, TemplateView):
+    allowed_roles = (User.Role.PARENT,)
+    template_name = "accounts/parent_dashboard.html"
