@@ -8,13 +8,34 @@ from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from PIL import Image, UnidentifiedImageError
 
 from accounts.models import BaseModel
+from .private_files import (
+    MAX_PRIVATE_FILE_SIZE,
+    private_file_extension,
+    private_file_upload_to,
+    validate_private_file,
+)
 from .storage import PrivateCertificateStorage
 
 
-MAX_CERTIFICATE_SIZE = 5 * 1024 * 1024
+MAX_CERTIFICATE_SIZE = MAX_PRIVATE_FILE_SIZE
+
+
+def certificate_extension(uploaded_file):
+    return private_file_extension(uploaded_file)
+
+
+def validate_certificate_file(uploaded_file):
+    return validate_private_file(uploaded_file)
+
+
+def certificate_upload_to(instance, filename):
+    return private_file_upload_to(instance.certificate, "tutor_certificates")
+
+
+def badge_evidence_upload_to(instance, filename):
+    return private_file_upload_to(instance.evidence, "tutor_badge_evidence")
 
 
 EMAIL_PATTERN = re.compile(
@@ -41,58 +62,6 @@ def validate_public_tutor_text(value):
         raise ValidationError(
             _("Do not include email addresses, phone numbers or links.")
         )
-
-
-def certificate_extension(uploaded_file):
-    was_closed = getattr(uploaded_file, "closed", False)
-    if was_closed:
-        uploaded_file.open("rb")
-    file_obj = uploaded_file.file if hasattr(uploaded_file, "file") else uploaded_file
-    position = file_obj.tell()
-    try:
-        file_obj.seek(0)
-        signature = file_obj.read(8)
-        if signature.startswith(b"%PDF-"):
-            return "pdf"
-        if signature.startswith(b"\xff\xd8\xff"):
-            expected_format = "JPEG"
-            extension = "jpg"
-        elif signature == b"\x89PNG\r\n\x1a\n":
-            expected_format = "PNG"
-            extension = "png"
-        else:
-            raise ValidationError("Upload a PDF, JPEG or PNG certificate.")
-
-        file_obj.seek(0)
-        try:
-            with Image.open(file_obj) as image:
-                if image.format != expected_format:
-                    raise ValidationError(
-                        "Upload a valid PDF, JPEG or PNG certificate."
-                    )
-                image.verify()
-        except (OSError, UnidentifiedImageError) as error:
-            raise ValidationError(
-                "Upload a valid PDF, JPEG or PNG certificate."
-            ) from error
-        return extension
-    finally:
-        file_obj.seek(position)
-        if was_closed:
-            uploaded_file.close()
-
-
-def validate_certificate_file(uploaded_file):
-    if not uploaded_file:
-        return
-    if uploaded_file.size > MAX_CERTIFICATE_SIZE:
-        raise ValidationError("Certificate must be no larger than 5 MB.")
-    certificate_extension(uploaded_file)
-
-
-def certificate_upload_to(instance, filename):
-    extension = certificate_extension(instance.certificate)
-    return f"tutor_certificates/{uuid.uuid4().hex}.{extension}"
 
 
 class TeachingFeature(models.Model):
@@ -197,6 +166,8 @@ class Education(BaseModel):
 
 
 class TutorQualification(BaseModel):
+    private_file_field = "certificate"
+
     class Level(models.TextChoices):
         DOCTORATE = "doctorate", _("Doctorate")
         MASTER_DEGREE = "master_degree", _("Master's degree")
@@ -233,6 +204,77 @@ class TutorQualification(BaseModel):
 
     def __str__(self):
         return f"{self.get_level_display()} in {self.subject}"
+
+
+class BadgeType(models.Model):
+    code = models.CharField(max_length=32, unique=True)
+    name = models.CharField(max_length=128)
+    description = models.TextField()
+    evidence_guidance = models.TextField()
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("name", "pk")
+
+    def __str__(self):
+        return self.name
+
+
+class TutorBadge(BaseModel):
+    private_file_field = "evidence"
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", _("Pending")
+        APPROVED = "APPROVED", _("Approved")
+        REJECTED = "REJECTED", _("Rejected")
+        EXPIRED = "EXPIRED", _("Expired")
+
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="badges",
+    )
+    badge_type = models.ForeignKey(
+        BadgeType,
+        on_delete=models.PROTECT,
+        related_name="applications",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    evidence = models.FileField(
+        upload_to=badge_evidence_upload_to,
+        storage=PrivateCertificateStorage(),
+        validators=[validate_private_file],
+        blank=True,
+        null=True,
+    )
+    tutor_note = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_tutor_badges",
+        blank=True,
+        null=True,
+    )
+    reviewed_at = models.DateTimeField(blank=True, null=True)
+    expires_on = models.DateField(blank=True, null=True)
+    rejection_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tutor", "badge_type"),
+                condition=Q(status="PENDING"),
+                name="unique_pending_tutor_badge_application",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.tutor} - {self.badge_type}"
 
 
 class TeachingLevel(models.TextChoices):

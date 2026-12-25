@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}My badges | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>My badges</h1>
+    <p>Apply for badges and check the status of your applications.</p>
+    {% if badge_rows %}
+        <div class="list-group">
+            {% for row in badge_rows %}
+                <section class="list-group-item" aria-labelledby="badge-{{ row.badge_type.pk }}">
+                    <h2 class="h5" id="badge-{{ row.badge_type.pk }}">
+                        {{ row.badge_type.name }}
+                    </h2>
+                    <p>{{ row.badge_type.description }}</p>
+                    <p><strong>Evidence guidance:</strong> {{ row.badge_type.evidence_guidance }}</p>
+                    {% if row.application %}
+                        <p>Status: {{ row.application.get_status_display }}</p>
+                        {% if row.application.status == "PENDING" %}
+                            <a class="btn btn-outline-danger btn-sm"
+                               href="{% url 'tutors:badge_application_withdraw' row.application.pk %}">
+                                Withdraw application
+                            </a>
+                        {% endif %}
+                    {% else %}
+                        <p>No application yet.</p>
+                    {% endif %}
+                    {% if row.badge_type.active and not row.application or row.badge_type.active and row.application.status != "PENDING" %}
+                        <a class="btn btn-primary btn-sm"
+                           href="{% url 'tutors:badge_application_add' row.badge_type.pk %}">
+                            Apply
+                        </a>
+                    {% endif %}
+                </section>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>No badge types are available.</p>
+    {% endif %}
+{% endblock %}

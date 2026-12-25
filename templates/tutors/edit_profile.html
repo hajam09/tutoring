@@ -141,6 +141,7 @@
     </section>
     <section class="mt-4" aria-labelledby="qualification-management-heading">
         <h2 id="qualification-management-heading">Qualifications</h2>
+            <p><a class="btn btn-outline-primary" href="{% url 'tutors:my_badges' %}">Manage badges</a></p>
         <p><a class="btn btn-outline-primary" href="{% url 'tutors:qualification_add' %}">Add qualification</a></p>
         {% if qualification_entries %}
             <ul class="list-group">

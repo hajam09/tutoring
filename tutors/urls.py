@@ -37,6 +37,17 @@ urlpatterns = [
         views.qualification_delete,
         name="qualification_delete",
     ),
+    path("profile/badges/", views.my_badges, name="my_badges"),
+    path(
+        "profile/badges/<int:badge_type_id>/apply/",
+        views.badge_application_add,
+        name="badge_application_add",
+    ),
+    path(
+        "profile/badges/<int:badge_id>/withdraw/",
+        views.badge_application_withdraw,
+        name="badge_application_withdraw",
+    ),
     path(
         "profile/subject-offers/add/",
         views.subject_offer_add,
@@ -56,6 +67,11 @@ urlpatterns = [
         "staff/qualifications/<int:qualification_id>/certificate/",
         views.download_qualification_certificate,
         name="qualification_certificate",
+    ),
+    path(
+        "staff/badges/<int:badge_id>/evidence/",
+        views.download_badge_evidence,
+        name="badge_evidence",
     ),
     path("<uuid:public_id>/", views.public_profile, name="public_profile"),
 ]

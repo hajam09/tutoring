@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}Withdraw badge application | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Withdraw badge application</h1>
+    <p>Withdraw your pending application for {{ application.badge_type.name }}?</p>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <div class="d-flex gap-2">
+            <button class="btn btn-danger" type="submit">Withdraw application</button>
+            <a class="btn btn-outline-secondary" href="{% url 'tutors:my_badges' %}">Cancel</a>
+        </div>
+    </form>
+{% endblock %}

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, transaction
@@ -27,6 +28,7 @@ from .models import (
     MAX_CERTIFICATE_SIZE,
     AvailabilityPeriod,
     AvailabilitySlot,
+    BadgeType,
     Education,
     Subject,
     SubjectOffered,
@@ -34,6 +36,7 @@ from .models import (
     TeachingFeature,
     TutorProfile,
     TutorQualification,
+    TutorBadge,
 )
 
 User = get_user_model()
@@ -787,6 +790,271 @@ class TutorQualificationTests(TestCase):
         response = self.client.get(download_url)
         self.assertEqual(response.status_code, 200)
         response.close()
+
+
+class TutorBadgeTests(TestCase):
+    pdf_content = b"%PDF-1.7\nPrivate badge evidence"
+
+    def setUp(self):
+        self.temporary_directory = TemporaryDirectory()
+        self.private_root = os.path.join(self.temporary_directory.name, "private")
+        self.media_root = os.path.join(self.temporary_directory.name, "media")
+        self.settings_override = override_settings(
+            PRIVATE_MEDIA_ROOT=self.private_root,
+            MEDIA_ROOT=self.media_root,
+        )
+        self.settings_override.enable()
+        self.tutor = User.objects.create_user(
+            email="badge.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.badge_type = BadgeType.objects.create(
+            code="BADGE_TEST",
+            name="Test badge",
+            description="A badge for tests.",
+            evidence_guidance="Upload evidence.",
+        )
+        self.client.force_login(self.tutor)
+
+    def tearDown(self):
+        self.settings_override.disable()
+        self.temporary_directory.cleanup()
+
+    def uploaded_pdf(self, name="evidence.pdf", content=None):
+        return SimpleUploadedFile(
+            name,
+            content if content is not None else self.pdf_content,
+            content_type="application/pdf",
+        )
+
+    def test_badge_types_are_seeded(self):
+        self.assertTrue(
+            {
+                "IDENTITY",
+                "ENHANCED_DBS",
+                "SC_CLEARANCE",
+                "QUALIFICATION",
+                "TRUSTED_BY_SCHOOL",
+            }.issubset(set(BadgeType.objects.values_list("code", flat=True)))
+        )
+
+    def test_apply_and_withdraw_pending_application_deletes_evidence(self):
+        response = self.client.post(
+            reverse(
+                "tutors:badge_application_add",
+                kwargs={"badge_type_id": self.badge_type.pk},
+            ),
+            {
+                "evidence": self.uploaded_pdf(),
+                "tutor_note": "Sensitive tutor note",
+                "status": TutorBadge.Status.APPROVED,
+                "tutor": 999999,
+                "reviewed_by": self.tutor.pk,
+                "reviewed_at": timezone.now().isoformat(),
+                "expires_on": "2030-01-01",
+                "rejection_reason": "Tampered",
+            },
+        )
+        self.assertRedirects(response, reverse("tutors:my_badges"))
+        application = TutorBadge.objects.get(tutor=self.profile)
+        self.assertEqual(application.status, TutorBadge.Status.PENDING)
+        self.assertEqual(application.tutor, self.profile)
+        self.assertIsNone(application.reviewed_by)
+        self.assertIsNone(application.reviewed_at)
+        self.assertIsNone(application.expires_on)
+        self.assertEqual(application.rejection_reason, "")
+        self.assertEqual(application.tutor_note, "Sensitive tutor note")
+        evidence_name = application.evidence.name
+        evidence_path = application.evidence.path
+        self.assertRegex(
+            evidence_name,
+            r"^tutor_badge_evidence/[0-9a-f]{32}\.pdf$",
+        )
+        self.assertTrue(os.path.isfile(evidence_path))
+        self.assertNotEqual(
+            os.path.commonpath((evidence_path, self.media_root)),
+            self.media_root,
+        )
+        with self.assertRaises(ValueError):
+            application.evidence.url
+
+        withdraw_url = reverse(
+            "tutors:badge_application_withdraw",
+            kwargs={"badge_id": application.pk},
+        )
+        self.assertEqual(self.client.get(withdraw_url).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                withdraw_url,
+                {"confirm_withdraw": "on"},
+            )
+        self.assertRedirects(response, reverse("tutors:my_badges"))
+        self.assertFalse(TutorBadge.objects.filter(pk=application.pk).exists())
+        self.assertFalse(os.path.exists(evidence_path))
+
+    def test_note_only_badges_require_a_confirming_contact_note(self):
+        badge_type = BadgeType.objects.get(code="SC_CLEARANCE")
+        url = reverse(
+            "tutors:badge_application_add",
+            kwargs={"badge_type_id": badge_type.pk},
+        )
+        response = self.client.post(url, {"tutor_note": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("tutor_note", response.context["form"].errors)
+
+        response = self.client.post(
+            url,
+            {"tutor_note": "Alex Smith at Example School can confirm it."},
+        )
+        self.assertRedirects(response, reverse("tutors:my_badges"))
+        application = TutorBadge.objects.get(tutor=self.profile, badge_type=badge_type)
+        self.assertFalse(application.evidence)
+
+    def test_only_one_pending_application_per_tutor_and_type(self):
+        TutorBadge.objects.create(tutor=self.profile, badge_type=self.badge_type)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TutorBadge.objects.create(
+                    tutor=self.profile,
+                    badge_type=self.badge_type,
+                )
+
+        response = self.client.post(
+            reverse(
+                "tutors:badge_application_add",
+                kwargs={"badge_type_id": self.badge_type.pk},
+            ),
+            {"evidence": self.uploaded_pdf()},
+        )
+        self.assertRedirects(response, reverse("tutors:my_badges"))
+        self.assertEqual(TutorBadge.objects.filter(tutor=self.profile).count(), 1)
+
+    def test_bad_evidence_types_and_oversized_file_are_rejected(self):
+        url = reverse(
+            "tutors:badge_application_add",
+            kwargs={"badge_type_id": self.badge_type.pk},
+        )
+        response = self.client.post(url, {})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("evidence", response.context["form"].errors)
+        files = (
+            SimpleUploadedFile("evidence.txt", b"plain text"),
+            SimpleUploadedFile("renamed.pdf", b"not a PDF"),
+            self.uploaded_pdf(
+                content=b"%PDF-1.7\n" + b"x" * MAX_CERTIFICATE_SIZE,
+            ),
+        )
+        for uploaded_file in files:
+            with self.subTest(name=uploaded_file.name):
+                response = self.client.post(url, {"evidence": uploaded_file})
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("evidence", response.context["form"].errors)
+        self.assertFalse(TutorBadge.objects.filter(tutor=self.profile).exists())
+
+    def test_badge_pages_are_tutor_only_and_applications_are_owner_scoped(self):
+        application = TutorBadge.objects.create(
+            tutor=self.profile,
+            badge_type=self.badge_type,
+        )
+        withdraw_url = reverse(
+            "tutors:badge_application_withdraw",
+            kwargs={"badge_id": application.pk},
+        )
+        other_tutor = User.objects.create_user(
+            email="other.badge.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(withdraw_url).status_code, 404)
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}-badge@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            self.client.force_login(user)
+            self.assertEqual(
+                self.client.get(reverse("tutors:my_badges")).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get(withdraw_url).status_code, 403)
+
+    def test_evidence_download_requires_staff_and_permission(self):
+        application = TutorBadge.objects.create(
+            tutor=self.profile,
+            badge_type=self.badge_type,
+            evidence=self.uploaded_pdf(),
+        )
+        download_url = reverse(
+            "tutors:badge_evidence",
+            kwargs={"badge_id": application.pk},
+        )
+        self.client.logout()
+        self.assertEqual(self.client.get(download_url).status_code, 302)
+        self.client.force_login(self.tutor)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+        other_tutor = User.objects.create_user(
+            email="badge-download-other-tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        staff_without_permission = User.objects.create_user(
+            email="badge-staff-no-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        self.client.force_login(staff_without_permission)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}-badge-download@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        permission = Permission.objects.get(
+            content_type__app_label="tutors",
+            codename="view_tutorbadge",
+        )
+        nonstaff_with_permission = User.objects.create_user(
+            email="badge-nonstaff-with-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        nonstaff_with_permission.user_permissions.add(permission)
+        self.client.force_login(nonstaff_with_permission)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        staff_with_permission = User.objects.create_user(
+            email="badge-staff-with-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        staff_with_permission.user_permissions.add(permission)
+        self.client.force_login(staff_with_permission)
+        response = self.client.get(download_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response["Content-Disposition"])
+        try:
+            self.assertEqual(
+                b"".join(response.streaming_content),
+                self.pdf_content,
+            )
+        finally:
+            response.close()
 
 
 class SubjectOfferTests(TestCase):

@@ -8,11 +8,13 @@ from accounts.forms import ProfilePictureField
 from .models import (
     AvailabilityPeriod,
     AvailabilitySlot,
+    BadgeType,
     Education,
     Subject,
     TeachingFeature,
     TutorProfile,
     TutorQualification,
+    TutorBadge,
     SubjectOffered,
 )
 
@@ -145,6 +147,51 @@ class TutorQualificationDeleteForm(forms.Form):
     confirm_delete = forms.BooleanField(
         required=True,
         label="I confirm I want to delete this qualification",
+    )
+
+
+class TutorBadgeApplicationForm(forms.ModelForm):
+    class Meta:
+        model = TutorBadge
+        fields = ("evidence", "tutor_note")
+        widgets = {"evidence": forms.FileInput}
+
+    def __init__(self, *args, tutor, badge_type, **kwargs):
+        self.tutor = tutor
+        self.badge_type = badge_type
+        super().__init__(*args, **kwargs)
+        note_only_badges = {"SC_CLEARANCE", "TRUSTED_BY_SCHOOL"}
+        self.note_is_required = badge_type.code in note_only_badges
+        self.fields["evidence"].required = not self.note_is_required
+        self.fields["tutor_note"].required = self.note_is_required
+        if self.note_is_required:
+            self.fields["tutor_note"].label = "Who can confirm this badge?"
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if TutorBadge.objects.filter(
+            tutor=self.tutor,
+            badge_type=self.badge_type,
+            status=TutorBadge.Status.PENDING,
+        ).exists():
+            raise forms.ValidationError(
+                "You already have a pending application for this badge."
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        self.instance.tutor = self.tutor
+        self.instance.badge_type = self.badge_type
+        self.instance.status = TutorBadge.Status.PENDING
+        return super().save(commit=commit)
+
+
+class TutorBadgeWithdrawForm(forms.Form):
+    confirm_withdraw = forms.BooleanField(
+        required=True,
+        label="I confirm I want to withdraw this application",
     )
 
 

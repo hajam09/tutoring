@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
 from accounts.models import User
 from accounts.permissions import role_required
@@ -19,6 +20,8 @@ from .forms import (
     TutorProfileForm,
     TutorQualificationDeleteForm,
     TutorQualificationForm,
+    TutorBadgeApplicationForm,
+    TutorBadgeWithdrawForm,
     SubjectOfferedDeleteForm,
     SubjectOfferedForm,
     availability_slot_field_name,
@@ -27,10 +30,12 @@ from .models import (
     AVAILABILITY_PERIOD_HELP_TEXT,
     AvailabilityPeriod,
     AvailabilitySlot,
+    BadgeType,
     Education,
     TeachingFeature,
     TutorProfile,
     TutorQualification,
+    TutorBadge,
     SubjectOffered,
 )
 
@@ -300,6 +305,101 @@ def qualification_delete(request, qualification_id):
 
 
 @role_required(User.Role.TUTOR)
+def my_badges(request):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    badge_types = list(BadgeType.objects.all())
+    applications = TutorBadge.objects.filter(tutor=profile).select_related(
+        "badge_type",
+    )
+    latest_by_type = {}
+    for application in applications:
+        latest_by_type.setdefault(application.badge_type_id, application)
+    badge_rows = [
+        {
+            "badge_type": badge_type,
+            "application": latest_by_type.get(badge_type.pk),
+        }
+        for badge_type in badge_types
+    ]
+    return render(
+        request,
+        "tutors/my_badges.html",
+        {"badge_rows": badge_rows},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def badge_application_add(request, badge_type_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    badge_type = get_object_or_404(BadgeType, pk=badge_type_id, active=True)
+    if TutorBadge.objects.filter(
+        tutor=profile,
+        badge_type=badge_type,
+        status=TutorBadge.Status.PENDING,
+    ).exists():
+        messages.info(request, "You already have a pending application for this badge.")
+        return redirect("tutors:my_badges")
+
+    if request.method == "POST":
+        form = TutorBadgeApplicationForm(
+            request.POST,
+            request.FILES,
+            tutor=profile,
+            badge_type=badge_type,
+        )
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error(
+                    None,
+                    "You already have a pending application for this badge.",
+                )
+            else:
+                messages.success(request, "Badge application submitted.")
+                return redirect("tutors:my_badges")
+    else:
+        form = TutorBadgeApplicationForm(tutor=profile, badge_type=badge_type)
+    return render(
+        request,
+        "tutors/badge_application_form.html",
+        {"form": form, "badge_type": badge_type},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def badge_application_withdraw(request, badge_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    application = get_object_or_404(
+        TutorBadge,
+        pk=badge_id,
+        tutor=profile,
+        status=TutorBadge.Status.PENDING,
+    )
+    if request.method == "POST":
+        form = TutorBadgeWithdrawForm(request.POST)
+        if form.is_valid():
+            with transaction.atomic():
+                application = get_object_or_404(
+                    TutorBadge.objects.select_for_update(),
+                    pk=application.pk,
+                    tutor=profile,
+                    status=TutorBadge.Status.PENDING,
+                )
+                application.delete()
+            messages.success(request, "Badge application withdrawn.")
+            return redirect("tutors:my_badges")
+    else:
+        form = TutorBadgeWithdrawForm()
+    return render(
+        request,
+        "tutors/badge_application_withdraw.html",
+        {"form": form, "application": application},
+    )
+
+
+@role_required(User.Role.TUTOR)
 def subject_offer_add(request):
     profile = get_object_or_404(TutorProfile, user=request.user)
     if request.method == "POST":
@@ -417,6 +517,22 @@ def download_qualification_certificate(request, qualification_id):
         certificate.open("rb"),
         as_attachment=True,
         filename=f"qualification-{qualification.pk}{extension}",
+    )
+
+
+@permission_required("tutors.view_tutorbadge", raise_exception=True)
+def download_badge_evidence(request, badge_id):
+    if not request.user.is_active or not request.user.is_staff:
+        raise PermissionDenied
+    application = get_object_or_404(TutorBadge, pk=badge_id)
+    evidence = application.evidence
+    if not evidence or not evidence.storage.exists(evidence.name):
+        raise Http404
+    extension = PurePosixPath(evidence.name).suffix
+    return FileResponse(
+        evidence.open("rb"),
+        as_attachment=True,
+        filename=f"badge-{application.pk}{extension}",
     )
 
 

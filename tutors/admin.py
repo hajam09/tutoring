@@ -4,12 +4,21 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from .models import (
+    BadgeType,
     Education,
+    BadgeType,
     Subject,
     SubjectOffered,
     TeachingFeature,
     TutorQualification,
 )
+
+
+@admin.register(BadgeType)
+class BadgeTypeAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "active")
+    list_filter = ("active",)
+    search_fields = ("code", "name")
 
 
 @admin.register(TeachingFeature)

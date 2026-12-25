@@ -42,11 +42,13 @@ from .models import (
     StudentProfile,
 )
 from tutors.models import (
+    BadgeType,
     Education,
     Subject,
     SubjectOffered,
     TutorProfile,
     TutorQualification,
+    TutorBadge,
 )
 from .services import (
     ActiveParentLinkExists,
@@ -1211,6 +1213,10 @@ URL_ACCESS_TABLE = {
     "tutors:qualification_edit": User.Role.TUTOR,
     "tutors:qualification_delete": User.Role.TUTOR,
     "tutors:qualification_certificate": "qualification_staff",
+    "tutors:my_badges": User.Role.TUTOR,
+    "tutors:badge_application_add": User.Role.TUTOR,
+    "tutors:badge_application_withdraw": User.Role.TUTOR,
+    "tutors:badge_evidence": "qualification_staff",
     "tutors:edit_availability": User.Role.TUTOR,
     "tutors:subject_offer_add": User.Role.TUTOR,
     "tutors:subject_offer_edit": User.Role.TUTOR,
@@ -1306,6 +1312,22 @@ class TableDrivenPermissionsTests(TestCase):
             level="gcse",
             price_per_hour="25.00",
         )
+        self.badge_type = BadgeType.objects.create(
+            code="MATRIX_BADGE",
+            name="Matrix badge",
+            description="Test badge.",
+            evidence_guidance="Test guidance.",
+        )
+        self.badge_application = TutorBadge.objects.create(
+            tutor=self.users["tutor"].tutor_profile,
+            badge_type=self.badge_type,
+        )
+        self.badge_add_type = BadgeType.objects.create(
+            code="MATRIX_ADD_BADGE",
+            name="Matrix add badge",
+            description="Test badge for application route.",
+            evidence_guidance="Test guidance.",
+        )
 
     def url_for(self, route_name):
         kwargs = {
@@ -1338,6 +1360,15 @@ class TableDrivenPermissionsTests(TestCase):
             },
             "tutors:qualification_certificate": {
                 "qualification_id": self.qualification.pk,
+            },
+            "tutors:badge_application_add": {
+                "badge_type_id": self.badge_add_type.pk,
+            },
+            "tutors:badge_application_withdraw": {
+                "badge_id": self.badge_application.pk,
+            },
+            "tutors:badge_evidence": {
+                "badge_id": self.badge_application.pk,
             },
             "tutors:subject_offer_edit": {"offer_id": self.subject_offer.pk},
             "tutors:subject_offer_delete": {"offer_id": self.subject_offer.pk},
