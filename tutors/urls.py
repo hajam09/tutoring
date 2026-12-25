@@ -33,6 +33,21 @@ urlpatterns = [
         name="qualification_delete",
     ),
     path(
+        "profile/subject-offers/add/",
+        views.subject_offer_add,
+        name="subject_offer_add",
+    ),
+    path(
+        "profile/subject-offers/<int:offer_id>/edit/",
+        views.subject_offer_edit,
+        name="subject_offer_edit",
+    ),
+    path(
+        "profile/subject-offers/<int:offer_id>/delete/",
+        views.subject_offer_delete,
+        name="subject_offer_delete",
+    ),
+    path(
         "staff/qualifications/<int:qualification_id>/certificate/",
         views.download_qualification_certificate,
         name="qualification_certificate",

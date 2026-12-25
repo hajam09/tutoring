@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Delete subject offer | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Delete subject offer</h1>
+    <p>Delete {{ offer.subject.name }} at {{ offer.get_level_display }}?</p>
+    {% if unpublishes_profile %}
+        <p class="alert alert-warning">
+            This is your last subject offer. Deleting it will unpublish your profile.
+        </p>
+    {% endif %}
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-danger" type="submit">Confirm delete</button>
+        <a class="btn btn-outline-secondary" href="{% url 'tutors:edit_profile' %}">Cancel</a>
+    </form>
+{% endblock %}

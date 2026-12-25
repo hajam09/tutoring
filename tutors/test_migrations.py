@@ -40,3 +40,66 @@ class TutorProfileTransferMigrationTests(TransactionTestCase):
 
         self.assertEqual(profile.user_id, self.old_user_id)
         self.assertIsNotNone(profile.public_id)
+
+
+class UnpublishProfilesWithoutOffersMigrationTests(TransactionTestCase):
+    migrate_from = ("tutors", "0007_subjectoffered")
+    migrate_to = ("tutors", "0008_unpublish_profiles_without_subject_offers")
+
+    def setUp(self):
+        super().setUp()
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_from])
+        old_apps = executor.loader.project_state([self.migrate_from]).apps
+        User = old_apps.get_model("accounts", "User")
+        TutorProfile = old_apps.get_model("tutors", "TutorProfile")
+        Subject = old_apps.get_model("tutors", "Subject")
+        SubjectOffered = old_apps.get_model("tutors", "SubjectOffered")
+
+        unpublished_user = User.objects.create(
+            email="no-offer-migration@example.com",
+            role="TUTOR",
+            password="!",
+        )
+        no_offer_profile = TutorProfile.objects.create(
+            user=unpublished_user,
+            is_published=True,
+        )
+        self.no_offer_profile_id = no_offer_profile.pk
+
+        offered_user = User.objects.create(
+            email="with-offer-migration@example.com",
+            role="TUTOR",
+            password="!",
+        )
+        offered_profile = TutorProfile.objects.create(
+            user=offered_user,
+            is_published=True,
+        )
+        subject = Subject.objects.create(name="Migration Subject")
+        SubjectOffered.objects.create(
+            tutor=offered_profile,
+            subject=subject,
+            level="gcse",
+            price_per_hour="20.00",
+        )
+        self.offered_profile_id = offered_profile.pk
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_to])
+        self.new_apps = executor.loader.project_state([self.migrate_to]).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
+    def test_only_profiles_without_existing_offers_are_unpublished(self):
+        TutorProfile = self.new_apps.get_model("tutors", "TutorProfile")
+
+        self.assertFalse(
+            TutorProfile.objects.get(pk=self.no_offer_profile_id).is_published
+        )
+        self.assertTrue(
+            TutorProfile.objects.get(pk=self.offered_profile_id).is_published
+        )

@@ -44,6 +44,7 @@ from .models import (
 from tutors.models import (
     Education,
     Subject,
+    SubjectOffered,
     TutorProfile,
     TutorQualification,
 )
@@ -1210,6 +1211,9 @@ URL_ACCESS_TABLE = {
     "tutors:qualification_edit": User.Role.TUTOR,
     "tutors:qualification_delete": User.Role.TUTOR,
     "tutors:qualification_certificate": "qualification_staff",
+    "tutors:subject_offer_add": User.Role.TUTOR,
+    "tutors:subject_offer_edit": User.Role.TUTOR,
+    "tutors:subject_offer_delete": User.Role.TUTOR,
     "tutors:public_profile": "public",
 }
 
@@ -1295,6 +1299,12 @@ class TableDrivenPermissionsTests(TestCase):
             subject=self.subject,
             level=TutorQualification.Level.GCSE,
         )
+        self.subject_offer = SubjectOffered.objects.create(
+            tutor=self.users["tutor"].tutor_profile,
+            subject=self.subject,
+            level="gcse",
+            price_per_hour="25.00",
+        )
 
     def url_for(self, route_name):
         kwargs = {
@@ -1328,6 +1338,10 @@ class TableDrivenPermissionsTests(TestCase):
             "tutors:qualification_certificate": {
                 "qualification_id": self.qualification.pk,
             },
+            "tutors:subject_offer_edit": {"offer_id": self.subject_offer.pk},
+            "tutors:subject_offer_delete": {"offer_id": self.subject_offer.pk},
+            "tutors:subject_offer_edit": {"offer_id": self.subject_offer.pk},
+            "tutors:subject_offer_delete": {"offer_id": self.subject_offer.pk},
             "accounts:set_child_password": {
                 "uidb64": "invalid",
                 "token": "invalid-token",
@@ -1351,6 +1365,8 @@ class TableDrivenPermissionsTests(TestCase):
         if route_name == "tutors:education_delete":
             return self.client.post(url, {"confirm_delete": "on"})
         if route_name == "tutors:qualification_delete":
+            return self.client.post(url, {"confirm_delete": "on"})
+        if route_name == "tutors:subject_offer_delete":
             return self.client.post(url, {"confirm_delete": "on"})
         if route_name in {
             "accounts:decide_parent_link",
@@ -1430,6 +1446,8 @@ class TableDrivenPermissionsTests(TestCase):
                         in {
                             "tutors:education_delete",
                             "tutors:qualification_delete",
+                            "tutors:subject_offer_delete",
+                            "tutors:subject_offer_delete",
                         }
                         and user_kind == "tutor"
                     ):

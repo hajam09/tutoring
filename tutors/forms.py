@@ -10,6 +10,7 @@ from .models import (
     TeachingFeature,
     TutorProfile,
     TutorQualification,
+    SubjectOffered,
 )
 
 
@@ -74,6 +75,59 @@ class TutorQualificationDeleteForm(forms.Form):
     )
 
 
+class SubjectOfferedForm(forms.ModelForm):
+    class Meta:
+        model = SubjectOffered
+        fields = ("subject", "level", "price_per_hour")
+
+    def __init__(self, *args, tutor, **kwargs):
+        self.tutor = tutor
+        super().__init__(*args, **kwargs)
+        subjects = Subject.objects.filter(active=True)
+        if self.instance.pk and self.instance.subject_id:
+            subjects = Subject.objects.filter(
+                Q(active=True) | Q(pk=self.instance.subject_id)
+            )
+        self.fields["subject"].queryset = subjects
+        self.fields["price_per_hour"].help_text = "Price in GBP per hour."
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+
+    def clean_price_per_hour(self):
+        price = self.cleaned_data["price_per_hour"]
+        if price < 1 or price > 500:
+            raise forms.ValidationError(
+                "Enter a price between £1.00 and £500.00 per hour."
+            )
+        return price
+
+    def clean(self):
+        cleaned_data = super().clean()
+        subject = cleaned_data.get("subject")
+        level = cleaned_data.get("level")
+        if subject and level:
+            duplicate_offers = SubjectOffered.objects.filter(
+                tutor=self.tutor,
+                subject=subject,
+                level=level,
+            )
+            if self.instance.pk:
+                duplicate_offers = duplicate_offers.exclude(pk=self.instance.pk)
+            if duplicate_offers.exists():
+                self.add_error(
+                    "level",
+                    "You already offer this subject at this level.",
+                )
+        return cleaned_data
+
+
+class SubjectOfferedDeleteForm(forms.Form):
+    confirm_delete = forms.BooleanField(
+        required=True,
+        label="I confirm I want to delete this subject offer",
+    )
+
+
 class TutorProfileForm(forms.ModelForm):
     picture = ProfilePictureField(required=False)
     clear_picture = forms.BooleanField(required=False)
@@ -122,6 +176,11 @@ class TutorProfileForm(forms.ModelForm):
 
         if not self.user.is_email_verified:
             self.add_error("is_published", "Verify your email before publishing.")
+        if not self.instance.pk or not self.instance.subject_offers.exists():
+            self.add_error(
+                "is_published",
+                "Add at least one subject and price before publishing.",
+            )
         if not cleaned_data.get("summary", "").strip():
             self.add_error("summary", "A summary is required to publish.")
         if not cleaned_data.get("about", "").strip():

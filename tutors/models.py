@@ -233,3 +233,53 @@ class TutorQualification(BaseModel):
 
     def __str__(self):
         return f"{self.get_level_display()} in {self.subject}"
+
+
+class TeachingLevel(models.TextChoices):
+    KS1 = "ks1", _("KS1")
+    KS2 = "ks2", _("KS2")
+    KS3 = "ks3", _("KS3")
+    GCSE = "gcse", _("GCSE")
+    A_LEVEL = "a_level", _("A level")
+    IB = "ib", _("International Baccalaureate")
+    DEGREE = "degree", _("Degree")
+    MENTORING = "mentoring", _("Mentoring")
+    OTHER = "other", _("Other")
+
+
+class SubjectOffered(BaseModel):
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="subject_offers",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.PROTECT,
+        related_name="tutor_offers",
+    )
+    level = models.CharField(max_length=16, choices=TeachingLevel.choices)
+    price_per_hour = models.DecimalField(max_digits=5, decimal_places=2)
+
+    class Meta:
+        ordering = ("subject__name", "level", "pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tutor", "subject", "level"),
+                name="unique_tutor_subject_offer_level",
+            ),
+            models.CheckConstraint(
+                condition=Q(price_per_hour__gte=1) & Q(price_per_hour__lte=500),
+                name="subject_offer_price_between_1_and_500",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not self.pk and self.subject_id and not self.subject.active:
+            raise ValidationError(
+                {"subject": _("Choose an active subject for a new offer.")}
+            )
+
+    def __str__(self):
+        return f"{self.subject} ({self.get_level_display()})"

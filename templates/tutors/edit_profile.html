@@ -84,6 +84,21 @@
                 {% else %}
                     <p>No qualifications added.</p>
                 {% endif %}
+                <h4>Subjects and prices</h4>
+                {% if subject_offers %}
+                    <p>From £{{ lowest_price|floatformat:2 }} per hour</p>
+                    <ul>
+                        {% for offer in subject_offers %}
+                            <li>
+                                {{ offer.subject.name }}:
+                                {{ offer.get_level_display }} &mdash;
+                                £{{ offer.price_per_hour|floatformat:2 }} per hour
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <p>No subjects or prices added.</p>
+                {% endif %}
                 {% if profile.is_published %}
                     <a href="{% url 'tutors:public_profile' profile.public_id %}">
                         View public profile
@@ -128,6 +143,28 @@
                         <span class="d-flex gap-2">
                             <a class="btn btn-sm btn-outline-secondary" href="{% url 'tutors:qualification_edit' qualification.pk %}">Edit</a>
                             <a class="btn btn-sm btn-outline-danger" href="{% url 'tutors:qualification_delete' qualification.pk %}">Delete</a>
+                        </span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </section>
+    <section class="mt-4" aria-labelledby="subject-offer-management-heading">
+        <h2 id="subject-offer-management-heading">Subjects and prices</h2>
+        <p><a class="btn btn-outline-primary" href="{% url 'tutors:subject_offer_add' %}">Add subject and price</a></p>
+        {% if subject_offers %}
+            <p>From £{{ lowest_price|floatformat:2 }} per hour</p>
+            <ul class="list-group">
+                {% for offer in subject_offers %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                        <span>
+                            {{ offer.subject.name }}:
+                            {{ offer.get_level_display }} &mdash;
+                            £{{ offer.price_per_hour|floatformat:2 }} per hour
+                        </span>
+                        <span class="d-flex gap-2">
+                            <a class="btn btn-sm btn-outline-secondary" href="{% url 'tutors:subject_offer_edit' offer.pk %}">Edit</a>
+                            <a class="btn btn-sm btn-outline-danger" href="{% url 'tutors:subject_offer_delete' offer.pk %}">Delete</a>
                         </span>
                     </li>
                 {% endfor %}

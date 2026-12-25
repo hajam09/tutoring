@@ -86,5 +86,21 @@
                 </ul>
             </section>
         {% endif %}
+
+        {% if subject_offers %}
+            <section class="mt-4" aria-labelledby="subjects-offered-heading">
+                <h2 id="subjects-offered-heading">Subjects offered</h2>
+                <p class="lead">From £{{ lowest_price|floatformat:2 }} per hour</p>
+                <ul>
+                    {% for offer in subject_offers %}
+                        <li>
+                            {{ offer.subject.name }}:
+                            {{ offer.get_level_display }} &mdash;
+                            £{{ offer.price_per_hour|floatformat:2 }} per hour
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
     </article>
 {% endblock %}

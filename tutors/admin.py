@@ -3,7 +3,13 @@ from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
 
-from .models import Education, Subject, TeachingFeature, TutorQualification
+from .models import (
+    Education,
+    Subject,
+    SubjectOffered,
+    TeachingFeature,
+    TutorQualification,
+)
 
 
 @admin.register(TeachingFeature)
@@ -57,3 +63,10 @@ class TutorQualificationAdmin(admin.ModelAdmin):
             kwargs={"qualification_id": obj.pk},
         )
         return format_html('<a href="{}">Download certificate</a>', url)
+
+
+@admin.register(SubjectOffered)
+class SubjectOfferedAdmin(admin.ModelAdmin):
+    list_display = ("tutor", "subject", "level", "price_per_hour")
+    list_filter = ("level", "subject")
+    search_fields = ("tutor__user__email", "subject__name")

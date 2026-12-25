@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -18,12 +18,15 @@ from .forms import (
     TutorProfileForm,
     TutorQualificationDeleteForm,
     TutorQualificationForm,
+    SubjectOfferedDeleteForm,
+    SubjectOfferedForm,
 )
 from .models import (
     Education,
     TeachingFeature,
     TutorProfile,
     TutorQualification,
+    SubjectOffered,
 )
 
 
@@ -37,6 +40,25 @@ def _qualification_entries(profile):
         "level",
         "pk",
     )
+
+
+def _subject_offers(profile):
+    return profile.subject_offers.select_related("subject").order_by(
+        "subject__name",
+        "level",
+        "pk",
+    )
+
+
+def _subject_offer_display(offers):
+    offers = list(offers)
+    return {
+        "subject_offers": offers,
+        "lowest_price": min(
+            (offer.price_per_hour for offer in offers),
+            default=None,
+        ),
+    }
 
 
 @role_required(User.Role.TUTOR)
@@ -75,6 +97,7 @@ def edit_profile(request):
     else:
         form = TutorProfileForm(instance=profile, user=request.user)
 
+    subject_offers = list(_subject_offers(profile))
     return render(
         request,
         "tutors/edit_profile.html",
@@ -84,6 +107,7 @@ def edit_profile(request):
             "preview_features": profile.teaching_features.filter(active=True),
             "education_entries": _education_entries(profile),
             "qualification_entries": _qualification_entries(profile),
+            **_subject_offer_display(subject_offers),
         },
     )
 
@@ -216,6 +240,108 @@ def qualification_delete(request, qualification_id):
     )
 
 
+@role_required(User.Role.TUTOR)
+def subject_offer_add(request):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    if request.method == "POST":
+        form = SubjectOfferedForm(request.POST, tutor=profile)
+        if form.is_valid():
+            offer = form.save(commit=False)
+            try:
+                with transaction.atomic():
+                    locked_profile = TutorProfile.objects.select_for_update().get(
+                        pk=profile.pk,
+                    )
+                    offer.tutor = locked_profile
+                    offer.save()
+            except IntegrityError:
+                form.add_error(
+                    "level",
+                    "You already offer this subject at this level.",
+                )
+            else:
+                messages.success(request, "Subject offer added.")
+                return redirect("tutors:edit_profile")
+    else:
+        form = SubjectOfferedForm(tutor=profile)
+    return render(
+        request,
+        "tutors/subject_offer_form.html",
+        {"form": form, "title": "Add subject offer"},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def subject_offer_edit(request, offer_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    offer = get_object_or_404(SubjectOffered, pk=offer_id, tutor=profile)
+    if request.method == "POST":
+        form = SubjectOfferedForm(request.POST, instance=offer, tutor=profile)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error(
+                    "level",
+                    "You already offer this subject at this level.",
+                )
+            else:
+                messages.success(request, "Subject offer updated.")
+                return redirect("tutors:edit_profile")
+    else:
+        form = SubjectOfferedForm(instance=offer, tutor=profile)
+    return render(
+        request,
+        "tutors/subject_offer_form.html",
+        {"form": form, "title": "Edit subject offer"},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def subject_offer_delete(request, offer_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    offer = get_object_or_404(SubjectOffered, pk=offer_id, tutor=profile)
+    if request.method == "POST":
+        form = SubjectOfferedDeleteForm(request.POST)
+        if form.is_valid():
+            with transaction.atomic():
+                locked_profile = TutorProfile.objects.select_for_update().get(
+                    pk=profile.pk,
+                )
+                offer = get_object_or_404(
+                    SubjectOffered.objects.select_for_update(),
+                    pk=offer.pk,
+                    tutor=locked_profile,
+                )
+                offer.delete()
+                unpublishes_profile = (
+                    locked_profile.is_published
+                    and not locked_profile.subject_offers.exists()
+                )
+                if unpublishes_profile:
+                    locked_profile.is_published = False
+                    locked_profile.save(
+                        update_fields=("is_published", "updated_at"),
+                    )
+            messages.success(request, "Subject offer deleted.")
+            return redirect("tutors:edit_profile")
+    else:
+        form = SubjectOfferedDeleteForm()
+    unpublishes_profile = (
+        profile.is_published and profile.subject_offers.count() == 1
+    )
+    return render(
+        request,
+        "tutors/subject_offer_confirm_delete.html",
+        {
+            "form": form,
+            "offer": offer,
+            "unpublishes_profile": unpublishes_profile,
+        },
+    )
+
+
 @permission_required("tutors.view_tutorqualification", raise_exception=True)
 def download_qualification_certificate(request, qualification_id):
     if not request.user.is_active or not request.user.is_staff:
@@ -254,6 +380,14 @@ def public_profile(request, public_id):
                 "pk",
             ),
         ),
+        Prefetch(
+            "subject_offers",
+            queryset=SubjectOffered.objects.select_related("subject").order_by(
+                "subject__name",
+                "level",
+                "pk",
+            ),
+        ),
     )
     profile = get_object_or_404(
         profiles.filter(
@@ -265,4 +399,9 @@ def public_profile(request, public_id):
         user__role=User.Role.TUTOR,
         user__is_active=True,
     )
-    return render(request, "tutors/public_profile.html", {"profile": profile})
+    subject_offer_context = _subject_offer_display(profile.subject_offers.all())
+    return render(
+        request,
+        "tutors/public_profile.html",
+        {"profile": profile, **subject_offer_context},
+    )

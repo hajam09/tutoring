@@ -1,5 +1,6 @@
 import os
 from datetime import date, timedelta
+from decimal import Decimal
 from io import BytesIO
 from tempfile import TemporaryDirectory
 
@@ -13,11 +14,18 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from .forms import EducationForm, TutorProfileForm, TutorQualificationForm
+from .forms import (
+    EducationForm,
+    SubjectOfferedForm,
+    TutorProfileForm,
+    TutorQualificationForm,
+)
 from .models import (
     MAX_CERTIFICATE_SIZE,
     Education,
     Subject,
+    SubjectOffered,
+    TeachingLevel,
     TeachingFeature,
     TutorProfile,
     TutorQualification,
@@ -52,7 +60,17 @@ class TutorProfileTests(TestCase):
         data.update(overrides)
         return data
 
+    def create_subject_offer(self, user=None, price="15.00"):
+        user = user or self.tutor
+        return SubjectOffered.objects.create(
+            tutor=user.tutor_profile,
+            subject=Subject.objects.get(name="Mathematics"),
+            level=TeachingLevel.GCSE,
+            price_per_hour=price,
+        )
+
     def test_publishing_and_unpublishing_profile(self):
+        self.create_subject_offer()
         response = self.client.post(
             reverse("tutors:edit_profile"),
             self.publish_data(),
@@ -70,6 +88,7 @@ class TutorProfileTests(TestCase):
         self.assertIsNotNone(self.profile.confirmed_adult_at)
 
     def test_publishing_requires_all_conditions_and_adult_confirmation(self):
+        self.create_subject_offer()
         cases = (
             (self.publish_data(summary=""), "summary"),
             (self.publish_data(about=""), "about"),
@@ -97,11 +116,26 @@ class TutorProfileTests(TestCase):
                 self.assertFalse(form.is_valid())
                 self.assertIn(field_name, form.errors)
 
+        no_offer_tutor = User.objects.create_user(
+            email="no-offer@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        no_offer_form = TutorProfileForm(
+            self.publish_data(),
+            instance=no_offer_tutor.tutor_profile,
+            user=no_offer_tutor,
+        )
+        self.assertFalse(no_offer_form.is_valid())
+        self.assertIn("is_published", no_offer_form.errors)
+
         unverified = User.objects.create_user(
             email="unverified@example.com",
             role=User.Role.TUTOR,
             password="Valid-password-123",
         )
+        self.create_subject_offer(unverified)
         unverified_form = TutorProfileForm(
             self.publish_data(),
             instance=unverified.tutor_profile,
@@ -131,6 +165,7 @@ class TutorProfileTests(TestCase):
                     self.assertIn(field_name, form.errors)
 
     def test_public_page_is_private_safe_escaped_and_shows_active_features(self):
+        self.create_subject_offer()
         active_feature = TeachingFeature.objects.create(
             name="Patient explanations",
         )
@@ -747,3 +782,208 @@ class TutorQualificationTests(TestCase):
         response = self.client.get(download_url)
         self.assertEqual(response.status_code, 200)
         response.close()
+
+
+class SubjectOfferTests(TestCase):
+    def setUp(self):
+        self.tutor = User.objects.create_user(
+            email="subject-offer.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.client.force_login(self.tutor)
+        self.mathematics = Subject.objects.get(name="Mathematics")
+        self.english = Subject.objects.get(name="English")
+
+    def offer_data(self, subject=None, level=TeachingLevel.GCSE, price="25.00"):
+        return {
+            "subject": (subject or self.mathematics).pk,
+            "level": level,
+            "price_per_hour": price,
+        }
+
+    def publish_data(self):
+        return {
+            "summary": "Supportive tutor for all learners",
+            "about": "I provide patient and clear lessons.",
+            "teaches_online": "on",
+            "teaches_in_person": "",
+            "town": "",
+            "is_published": "on",
+            "confirm_adult": "on",
+        }
+
+    def add_offer(self, data=None, **overrides):
+        response = self.client.post(
+            reverse("tutors:subject_offer_add"),
+            data or self.offer_data(**overrides),
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        return SubjectOffered.objects.filter(tutor=self.profile).latest("pk")
+
+    def test_valid_duplicate_and_out_of_range_prices(self):
+        self.add_offer()
+        duplicate = self.client.post(
+            reverse("tutors:subject_offer_add"),
+            self.offer_data(),
+        )
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertIn(
+            "You already offer this subject at this level.",
+            duplicate.context["form"].errors["level"],
+        )
+        self.assertEqual(SubjectOffered.objects.filter(tutor=self.profile).count(), 1)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SubjectOffered.objects.create(
+                    tutor=self.profile,
+                    subject=self.mathematics,
+                    level=TeachingLevel.GCSE,
+                    price_per_hour="25.00",
+                )
+
+        for price in ("0.99", "500.01"):
+            with self.subTest(price=price):
+                form = SubjectOfferedForm(
+                    self.offer_data(subject=self.english, price=price),
+                    tutor=self.profile,
+                )
+                self.assertFalse(form.is_valid())
+                self.assertIn("price_per_hour", form.errors)
+
+        for price in (Decimal("0.99"), Decimal("500.01")):
+            with self.subTest(database_price=price):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        SubjectOffered.objects.create(
+                            tutor=self.profile,
+                            subject=self.english,
+                            level=TeachingLevel.GCSE,
+                            price_per_hour=price,
+                        )
+
+    def test_new_offers_can_only_use_active_subjects(self):
+        inactive_subject = Subject.objects.create(
+            name="Inactive subject offer",
+            active=False,
+        )
+        response = self.client.post(
+            reverse("tutors:subject_offer_add"),
+            self.offer_data(subject=inactive_subject),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("subject", response.context["form"].errors)
+
+    def test_only_the_owner_can_edit_or_delete_offers_and_other_roles_are_refused(self):
+        offer = self.add_offer()
+        edit_url = reverse(
+            "tutors:subject_offer_edit",
+            kwargs={"offer_id": offer.pk},
+        )
+        delete_url = reverse(
+            "tutors:subject_offer_delete",
+            kwargs={"offer_id": offer.pk},
+        )
+        other_tutor = User.objects.create_user(
+            email="other-subject-offer.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        self.assertEqual(self.client.get(delete_url).status_code, 404)
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}-subject-offer@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            with self.subTest(role=role):
+                self.client.force_login(user)
+                self.assertEqual(
+                    self.client.get(reverse("tutors:subject_offer_add")).status_code,
+                    403,
+                )
+                self.assertEqual(self.client.get(edit_url).status_code, 403)
+                self.assertEqual(self.client.get(delete_url).status_code, 403)
+
+    def test_lowest_price_updates_after_add_edit_and_delete(self):
+        first = self.add_offer(price="25.00")
+        preview = self.client.get(reverse("tutors:edit_profile"))
+        self.assertEqual(preview.context["lowest_price"], Decimal("25.00"))
+        self.assertContains(preview, "From £25.00 per hour")
+        self.assertContains(preview, "Mathematics")
+        self.assertContains(preview, "GCSE")
+        second = self.add_offer(
+            self.offer_data(subject=self.english, price="12.00"),
+        )
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+
+        public_url = reverse(
+            "tutors:public_profile",
+            args=(self.profile.public_id,),
+        )
+        response = self.client.get(public_url)
+        self.assertContains(response, "From £12.00 per hour")
+        self.assertContains(response, "Mathematics")
+        self.assertContains(response, "GCSE")
+        self.assertContains(response, "£25.00 per hour")
+        self.assertContains(response, "English")
+        self.assertContains(response, "£12.00 per hour")
+
+        edit_url = reverse(
+            "tutors:subject_offer_edit",
+            kwargs={"offer_id": second.pk},
+        )
+        response = self.client.post(
+            edit_url,
+            self.offer_data(subject=self.english, price="30.00"),
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertEqual(
+            self.client.get(reverse("tutors:edit_profile")).context["lowest_price"],
+            Decimal("25.00"),
+        )
+
+        delete_url = reverse(
+            "tutors:subject_offer_delete",
+            kwargs={"offer_id": first.pk},
+        )
+        response = self.client.post(delete_url, {"confirm_delete": "on"})
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertEqual(
+            self.client.get(reverse("tutors:edit_profile")).context["lowest_price"],
+            Decimal("30.00"),
+        )
+
+    def test_publishing_requires_an_offer_and_deleting_the_last_unpublishes(self):
+        profile_url = reverse("tutors:edit_profile")
+        response = self.client.post(profile_url, self.publish_data())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("is_published", response.context["form"].errors)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.is_published)
+
+        offer = self.add_offer()
+        response = self.client.post(profile_url, self.publish_data())
+        self.assertRedirects(response, profile_url)
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.is_published)
+
+        delete_url = reverse(
+            "tutors:subject_offer_delete",
+            kwargs={"offer_id": offer.pk},
+        )
+        confirmation = self.client.get(delete_url)
+        self.assertContains(confirmation, "will unpublish your profile")
+        incomplete_confirmation = self.client.post(delete_url, {})
+        self.assertEqual(incomplete_confirmation.status_code, 200)
+        self.assertTrue(SubjectOffered.objects.filter(pk=offer.pk).exists())
+        response = self.client.post(delete_url, {"confirm_delete": "on"})
+        self.assertRedirects(response, profile_url)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.is_published)
