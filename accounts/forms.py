@@ -172,6 +172,45 @@ class ResendVerificationForm(forms.Form):
         return self.cleaned_data["email"].strip().lower()
 
 
+class ParentCodeRequestForm(forms.Form):
+    code = forms.CharField(max_length=32, strip=True)
+
+
+class ParentChildRegistrationForm(forms.Form):
+    first_name = forms.CharField(max_length=150)
+    last_name = forms.CharField(max_length=150)
+    email = forms.EmailField()
+    date_of_birth = forms.DateField(
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    consent = forms.BooleanField(
+        label="I confirm I am the child's parent or guardian and consent to this account."
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+        self.fields["consent"].widget.attrs["class"] = "form-check-input"
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise ValidationError("An account with this email address already exists.")
+        return email
+
+    def clean_date_of_birth(self):
+        date_of_birth = self.cleaned_data["date_of_birth"]
+        profile = StudentProfile(date_of_birth=date_of_birth)
+        try:
+            profile.clean()
+        except ValidationError as error:
+            raise ValidationError(error.message_dict["date_of_birth"]) from error
+        if profile.age >= 13:
+            raise ValidationError("This form is only for children under 13.")
+        return date_of_birth
+
+
 class ProfileForm(forms.ModelForm):
     picture = ProfilePictureField(required=False)
     clear_picture = forms.BooleanField(required=False)

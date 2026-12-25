@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{% block title %}Account ready | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Your account is ready</h1>
+    <p>Your password is set and your email address is verified. You can now <a href="{% url 'accounts:login' %}">log in</a>.</p>
+{% endblock %}

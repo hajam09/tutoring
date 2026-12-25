@@ -7,7 +7,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from .models import ParentLinkLookupLimit, ParentProfile, User
+from .models import ParentLink, ParentLinkLookupLimit, ParentProfile, User
 
 USER_FAILURE_LIMIT = 5
 IP_FAILURE_LIMIT = 20
@@ -16,6 +16,10 @@ FAILURE_WINDOW = timedelta(hours=1)
 
 class ParentCodeLookupRefused(Exception):
     """Raised when a code is invalid or lookup attempts are rate limited."""
+
+
+class ActiveParentLinkExists(Exception):
+    """Raised when a student already has an active parent link."""
 
 
 def normalize_parent_link_code(code):
@@ -107,3 +111,72 @@ def lookup_parent_by_code(code, requesting_user, ip_address):
     if refused:
         raise ParentCodeLookupRefused("Unable to find a parent for this code.")
     return parent
+
+
+def request_parent_link(student, parent):
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=student.pk)
+        active_link = ParentLink.objects.filter(
+            student=student,
+            status__in=(ParentLink.Status.PENDING, ParentLink.Status.APPROVED),
+        ).first()
+        if active_link is not None:
+            if active_link.parent_id == parent.pk:
+                return active_link
+            raise ActiveParentLinkExists
+
+        try:
+            with transaction.atomic():
+                return ParentLink.objects.create(student=student, parent=parent)
+        except IntegrityError as error:
+            active_link = ParentLink.objects.filter(
+                student=student,
+                status__in=(ParentLink.Status.PENDING, ParentLink.Status.APPROVED),
+            ).first()
+            if active_link is not None and active_link.parent_id == parent.pk:
+                return active_link
+            raise ActiveParentLinkExists from error
+
+
+def get_approved_children(parent):
+    parent_user = getattr(parent, "user", parent)
+    return User.objects.filter(
+        parent_links__parent=parent_user,
+        parent_links__status=ParentLink.Status.APPROVED,
+    )
+
+
+def decide_parent_link(link, decision):
+    if link.status == decision:
+        return link
+    if link.status != ParentLink.Status.PENDING:
+        return None
+
+    link.status = decision
+    link.decided_at = timezone.now()
+    link.save(update_fields=("status", "decided_at", "updated_at"))
+    return link
+
+
+def cancel_parent_link(link):
+    if link.status == ParentLink.Status.CANCELLED:
+        return link
+    if link.status != ParentLink.Status.PENDING:
+        return None
+
+    link.status = ParentLink.Status.CANCELLED
+    link.decided_at = timezone.now()
+    link.save(update_fields=("status", "decided_at", "updated_at"))
+    return link
+
+
+def end_parent_link(link):
+    if link.status == ParentLink.Status.ENDED:
+        return link
+    if link.status != ParentLink.Status.APPROVED:
+        return None
+
+    link.status = ParentLink.Status.ENDED
+    link.ended_at = timezone.now()
+    link.save(update_fields=("status", "ended_at", "updated_at"))
+    return link

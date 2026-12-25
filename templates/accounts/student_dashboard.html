@@ -5,4 +5,44 @@
 {% block content %}
     <h1>Student dashboard</h1>
     <p>Welcome, {{ user.get_full_name }}.</p>
+    {% if user.is_email_verified %}
+        <section class="mt-4" aria-labelledby="request-parent-heading">
+            <h2 id="request-parent-heading">Link to a parent</h2>
+            <form method="post" action="{% url 'accounts:request_parent_link' %}">
+                {% csrf_token %}
+                {{ parent_code_form.as_p }}
+                <button class="btn btn-primary" type="submit">Request parent link</button>
+            </form>
+        </section>
+    {% endif %}
+    {% if parent_links %}
+        <section class="mt-4" aria-labelledby="parent-links-heading">
+            <h2 id="parent-links-heading">Parent links</h2>
+            {% for link in parent_links %}
+                <article class="border rounded p-3 mb-3">
+                    <p>
+                        {{ link.parent.get_full_name }} &mdash; {{ link.parent.email }}
+                        <span class="badge text-bg-secondary">{{ link.get_status_display }}</span>
+                    </p>
+                    {% if link.status == "pending" %}
+                        <form method="post"
+                              action="{% url 'accounts:cancel_parent_link' link.pk %}">
+                            {% csrf_token %}
+                            <button class="btn btn-outline-secondary" type="submit">
+                                Cancel request
+                            </button>
+                        </form>
+                    {% elif link.status == "approved" and not student_profile.is_minor %}
+                        <form method="post"
+                              action="{% url 'accounts:student_end_parent_link' link.pk %}">
+                            {% csrf_token %}
+                            <button class="btn btn-outline-danger" type="submit">
+                                End parent link
+                            </button>
+                        </form>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </section>
+    {% endif %}
 {% endblock %}

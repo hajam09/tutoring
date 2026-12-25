@@ -64,6 +64,17 @@ urlpatterns = [
         name="password_reset_complete",
     ),
     path("register/", views.register, name="register"),
+    path("register-child/", views.register_child, name="register_child"),
+    path(
+        "child/setup/<uidb64>/<token>/",
+        views.set_child_password,
+        name="set_child_password",
+    ),
+    path(
+        "child/<int:child_id>/resend-setup/",
+        views.resend_child_setup_email,
+        name="resend_child_setup_email",
+    ),
     path("profile/", views.profile, name="profile"),
     path("check-email/", views.check_email, name="check_email"),
     path("verify/<str:token>/", views.verify_email, name="verify_email"),
@@ -93,5 +104,30 @@ urlpatterns = [
         "parent-link-code/regenerate/",
         views.regenerate_parent_link_code,
         name="regenerate_parent_link_code",
+    ),
+    path(
+        "parent-links/request/",
+        views.request_parent_link_view,
+        name="request_parent_link",
+    ),
+    path(
+        "parent-links/<int:link_id>/cancel/",
+        views.cancel_parent_link_view,
+        name="cancel_parent_link",
+    ),
+    path(
+        "parent-links/<int:link_id>/student-end/",
+        views.student_end_parent_link_view,
+        name="student_end_parent_link",
+    ),
+    path(
+        "parent-links/<int:link_id>/parent-end/",
+        views.parent_end_parent_link_view,
+        name="parent_end_parent_link",
+    ),
+    path(
+        "parent-links/<int:link_id>/<str:decision>/",
+        views.decide_parent_link_view,
+        name="decide_parent_link",
     ),
 ]

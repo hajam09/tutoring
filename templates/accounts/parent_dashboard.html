@@ -15,4 +15,53 @@
             </a>
         </section>
     {% endif %}
+    {% if pending_parent_links %}
+        <section class="mt-4" aria-labelledby="pending-parent-links-heading">
+            <h2 id="pending-parent-links-heading">Link requests</h2>
+            {% for link in pending_parent_links %}
+                <article class="border rounded p-3 mb-3">
+                    <p>
+                        {{ link.student.get_full_name }}
+                        &mdash; {{ link.student.email }}
+                    </p>
+                    <form method="post"
+                          action="{% url 'accounts:decide_parent_link' link.pk 'approved' %}"
+                          class="d-inline">
+                        {% csrf_token %}
+                        <button class="btn btn-primary" type="submit">Approve</button>
+                    </form>
+                    <form method="post"
+                          action="{% url 'accounts:decide_parent_link' link.pk 'rejected' %}"
+                          class="d-inline">
+                        {% csrf_token %}
+                        <button class="btn btn-outline-danger" type="submit">Reject</button>
+                    </form>
+                </article>
+            {% endfor %}
+        </section>
+    {% endif %}
+    {% if approved_children %}
+        <section class="mt-4" aria-labelledby="children-heading">
+            <h2 id="children-heading">Your children</h2>
+            {% for child in approved_children %}
+                <article class="border rounded p-3 mb-3">
+                    <p class="mb-2">{{ child.get_full_name }}</p>
+                    <form method="post"
+                          action="{% url 'accounts:resend_child_setup_email' child.pk %}">
+                        {% csrf_token %}
+                        <button class="btn btn-outline-secondary" type="submit">
+                            Resend password setup email
+                        </button>
+                    </form>
+                </article>
+            {% endfor %}
+        </section>
+    {% endif %}
+    {% if user.is_email_verified %}
+        <p class="mt-4">
+            <a class="btn btn-primary" href="{% url 'accounts:register_child' %}">
+                Register a child under 13
+            </a>
+        </p>
+    {% endif %}
 {% endblock %}

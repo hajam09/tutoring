@@ -1,11 +1,12 @@
 import os
 from io import BytesIO
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -30,14 +31,18 @@ from .permissions import (
 from .models import (
     PARENT_LINK_CODE_ALPHABET,
     ParentLinkLookupLimit,
+    ParentLink,
     ParentProfile,
     StudentProfile,
     TutorProfile,
 )
 from .services import (
+    ActiveParentLinkExists,
     ParentCodeLookupRefused,
     format_parent_link_code,
+    get_approved_children,
     lookup_parent_by_code,
+    request_parent_link,
 )
 from .verification import create_verification_token
 
@@ -1005,8 +1010,14 @@ URL_ACCESS_TABLE = {
     "accounts:parent_dashboard": User.Role.PARENT,
     "accounts:confirm_parent_link_code_regeneration": "verified_parent",
     "accounts:regenerate_parent_link_code": "verified_parent",
-    "accounts:confirm_parent_link_code_regeneration": "verified_parent",
-    "accounts:regenerate_parent_link_code": "verified_parent",
+    "accounts:request_parent_link": "student_action",
+    "accounts:decide_parent_link": "parent_action",
+    "accounts:cancel_parent_link": "student_action",
+    "accounts:student_end_parent_link": "student_action",
+    "accounts:parent_end_parent_link": "parent_action",
+    "accounts:register_child": "verified_parent",
+    "accounts:set_child_password": "public",
+    "accounts:resend_child_setup_email": "parent_action",
 }
 
 
@@ -1081,6 +1092,18 @@ class TableDrivenPermissionsTests(TestCase):
                 "token": "invalid-token",
             },
             "accounts:verify_email": {"token": "tampered"},
+            "accounts:decide_parent_link": {
+                "link_id": 999999,
+                "decision": "approved",
+            },
+            "accounts:cancel_parent_link": {"link_id": 999999},
+            "accounts:student_end_parent_link": {"link_id": 999999},
+            "accounts:parent_end_parent_link": {"link_id": 999999},
+            "accounts:set_child_password": {
+                "uidb64": "invalid",
+                "token": "invalid-token",
+            },
+            "accounts:resend_child_setup_email": {"child_id": 999999},
         }
         return reverse(route_name, kwargs=kwargs.get(route_name))
 
@@ -1094,6 +1117,16 @@ class TableDrivenPermissionsTests(TestCase):
             return self.client.post(url)
         if route_name == "accounts:regenerate_parent_link_code":
             return self.client.post(url, {"confirm": "yes"})
+        if route_name == "accounts:request_parent_link":
+            return self.client.post(url, {"code": "INVALID1"})
+        if route_name in {
+            "accounts:decide_parent_link",
+            "accounts:cancel_parent_link",
+            "accounts:student_end_parent_link",
+            "accounts:parent_end_parent_link",
+            "accounts:resend_child_setup_email",
+        }:
+            return self.client.post(url)
         return self.client.get(url)
 
     def test_every_project_url_matches_the_access_table(self):
@@ -1138,6 +1171,19 @@ class TableDrivenPermissionsTests(TestCase):
                                 302
                                 if route_name == "accounts:regenerate_parent_link_code"
                                 else 200
+                            )
+                            self.assertEqual(response.status_code, expected_status)
+                        else:
+                            self.assertEqual(response.status_code, 403)
+                    elif policy in {"student_action", "parent_action"}:
+                        expected_user = (
+                            "student" if policy == "student_action" else "parent"
+                        )
+                        if user_kind == expected_user:
+                            expected_status = (
+                                302
+                                if route_name == "accounts:request_parent_link"
+                                else 404
                             )
                             self.assertEqual(response.status_code, expected_status)
                         else:
@@ -1448,3 +1494,339 @@ class ParentLinkCodeTests(TestCase):
                 ),
                 self.parent_profile,
             )
+
+
+class ParentLinkWorkflowTests(TestCase):
+    def setUp(self):
+        self.parent = self.create_parent("parent")
+        self.other_parent = self.create_parent("other-parent")
+        self.student = self.create_student("student", date(2000, 1, 1))
+        self.other_student = self.create_student("other-student", date(2000, 1, 1))
+
+    def create_parent(self, local_part):
+        return User.objects.create_user(
+            email=f"{local_part}@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            first_name=local_part.title(),
+            last_name="Parent",
+            email_verified_at=timezone.now(),
+        )
+
+    def create_student(self, local_part, date_of_birth):
+        user = User.objects.create_user(
+            email=f"{local_part}@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name=local_part.title(),
+            last_name="Student",
+            email_verified_at=timezone.now(),
+        )
+        profile = user.student_profile
+        profile.date_of_birth = date_of_birth
+        profile.save(update_fields=("date_of_birth",))
+        return user
+
+    def make_link(self, student=None, parent=None, status=ParentLink.Status.PENDING):
+        return ParentLink.objects.create(
+            student=student or self.student,
+            parent=parent or self.parent,
+            status=status,
+            decided_at=timezone.now() if status != ParentLink.Status.PENDING else None,
+        )
+
+    def test_student_requests_link_and_parent_approves_idempotently(self):
+        self.client.force_login(self.student)
+        request_url = reverse("accounts:request_parent_link")
+        response = self.client.post(
+            request_url,
+            {"code": self.parent.parent_profile.link_code.lower()},
+        )
+        self.assertEqual(response.status_code, 302)
+
+        link = ParentLink.objects.get(student=self.student)
+        self.assertEqual(link.parent, self.parent)
+        self.assertEqual(link.status, ParentLink.Status.PENDING)
+        self.client.post(
+            request_url,
+            {"code": self.parent.parent_profile.link_code},
+        )
+        self.assertEqual(ParentLink.objects.filter(student=self.student).count(), 1)
+
+        self.client.force_login(self.parent)
+        dashboard = self.client.get(reverse("accounts:parent_dashboard"))
+        self.assertContains(dashboard, self.student.get_full_name())
+        self.assertContains(dashboard, self.student.email)
+        decision_url = reverse(
+            "accounts:decide_parent_link",
+            args=(link.pk, ParentLink.Status.APPROVED),
+        )
+        response = self.client.post(decision_url)
+        self.assertEqual(response.status_code, 302)
+        link.refresh_from_db()
+        self.assertEqual(link.status, ParentLink.Status.APPROVED)
+        self.assertIsNotNone(link.decided_at)
+        original_decided_at = link.decided_at
+        self.client.post(decision_url)
+        link.refresh_from_db()
+        self.assertEqual(link.decided_at, original_decided_at)
+
+    def test_parent_can_reject_and_student_can_cancel_pending_request(self):
+        rejected_link = self.make_link(student=self.student)
+        self.client.force_login(self.parent)
+        response = self.client.post(
+            reverse(
+                "accounts:decide_parent_link",
+                args=(rejected_link.pk, ParentLink.Status.REJECTED),
+            )
+        )
+        self.assertEqual(response.status_code, 302)
+        rejected_link.refresh_from_db()
+        self.assertEqual(rejected_link.status, ParentLink.Status.REJECTED)
+        self.assertIsNotNone(rejected_link.decided_at)
+
+        cancelled_link = self.make_link(student=self.other_student)
+        self.client.force_login(self.other_student)
+        cancel_url = reverse(
+            "accounts:cancel_parent_link",
+            args=(cancelled_link.pk,),
+        )
+        response = self.client.post(cancel_url)
+        self.assertEqual(response.status_code, 302)
+        cancelled_link.refresh_from_db()
+        self.assertEqual(cancelled_link.status, ParentLink.Status.CANCELLED)
+        self.assertIsNotNone(cancelled_link.decided_at)
+        self.client.post(cancel_url)
+        cancelled_link.refresh_from_db()
+        self.assertEqual(cancelled_link.status, ParentLink.Status.CANCELLED)
+
+    def test_wrong_parent_and_student_receive_404(self):
+        link = self.make_link()
+        self.client.force_login(self.other_parent)
+        response = self.client.post(
+            reverse(
+                "accounts:decide_parent_link",
+                args=(link.pk, ParentLink.Status.APPROVED),
+            )
+        )
+        self.assertEqual(response.status_code, 404)
+
+        self.client.force_login(self.other_student)
+        response = self.client.post(
+            reverse("accounts:cancel_parent_link", args=(link.pk,))
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_second_parent_is_blocked_with_same_generic_error(self):
+        self.client.force_login(self.student)
+        request_url = reverse("accounts:request_parent_link")
+        self.client.post(
+            request_url,
+            {"code": self.parent.parent_profile.link_code},
+        )
+        response = self.client.post(
+            request_url,
+            {"code": self.other_parent.parent_profile.link_code},
+            follow=True,
+        )
+
+        self.assertContains(
+            response,
+            "We couldn't send a link request. Check the code or try again later.",
+            html=True,
+        )
+        self.assertEqual(ParentLink.objects.filter(student=self.student).count(), 1)
+        self.assertEqual(
+            ParentLink.objects.get(student=self.student).parent,
+            self.parent,
+        )
+
+    def test_minor_cannot_end_link_but_adult_and_parent_can(self):
+        minor = self.create_student(
+            "minor",
+            timezone.localdate() - timedelta(days=17 * 365),
+        )
+        minor_link = self.make_link(student=minor, status=ParentLink.Status.APPROVED)
+        self.client.force_login(minor)
+        response = self.client.post(
+            reverse("accounts:student_end_parent_link", args=(minor_link.pk,))
+        )
+        self.assertEqual(response.status_code, 403)
+
+        self.client.force_login(self.parent)
+        response = self.client.post(
+            reverse("accounts:parent_end_parent_link", args=(minor_link.pk,))
+        )
+        self.assertEqual(response.status_code, 403)
+        minor_link.refresh_from_db()
+        self.assertEqual(minor_link.status, ParentLink.Status.APPROVED)
+
+        student_link = self.make_link(
+            student=self.student,
+            parent=self.other_parent,
+            status=ParentLink.Status.APPROVED,
+        )
+        self.client.force_login(self.student)
+        response = self.client.post(
+            reverse("accounts:student_end_parent_link", args=(student_link.pk,))
+        )
+        self.assertEqual(response.status_code, 302)
+        student_link.refresh_from_db()
+        self.assertEqual(student_link.status, ParentLink.Status.ENDED)
+        self.assertIsNotNone(student_link.ended_at)
+
+        parent_link = self.make_link(
+            student=self.other_student,
+            status=ParentLink.Status.APPROVED,
+        )
+        self.client.force_login(self.parent)
+        response = self.client.post(
+            reverse("accounts:parent_end_parent_link", args=(parent_link.pk,))
+        )
+        self.assertEqual(response.status_code, 302)
+        parent_link.refresh_from_db()
+        self.assertEqual(parent_link.status, ParentLink.Status.ENDED)
+
+    def test_approved_children_helper_returns_only_approved_students(self):
+        self.make_link(student=self.student, status=ParentLink.Status.APPROVED)
+        self.make_link(student=self.other_student, status=ParentLink.Status.REJECTED)
+
+        self.assertEqual(
+            list(get_approved_children(self.parent)),
+            [self.student],
+        )
+
+
+class ParentChildAccountTests(TestCase):
+    def setUp(self):
+        self.parent = User.objects.create_user(
+            email="parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.client.force_login(self.parent)
+
+    def child_birth_date(self, age):
+        today = timezone.localdate()
+        try:
+            return today.replace(year=today.year - age)
+        except ValueError:
+            return date(today.year - age, 2, 28)
+
+    def registration_data(self, **overrides):
+        data = {
+            "first_name": "Casey",
+            "last_name": "Parent",
+            "email": "casey@example.com",
+            "date_of_birth": self.child_birth_date(10).isoformat(),
+            "consent": "on",
+        }
+        data.update(overrides)
+        return data
+
+    def register_child(self, data=None):
+        return self.client.post(
+            reverse("accounts:register_child"),
+            data or self.registration_data(),
+        )
+
+    def test_parent_creates_child_with_consent_and_setup_email(self):
+        response = self.register_child()
+        self.assertRedirects(response, reverse("accounts:parent_dashboard"))
+
+        child = User.objects.get(email="casey@example.com")
+        profile = child.student_profile
+        link = ParentLink.objects.get(student=child, parent=self.parent)
+        self.assertEqual(child.role, User.Role.STUDENT)
+        self.assertFalse(child.has_usable_password())
+        self.assertIsNone(child.email_verified_at)
+        self.assertEqual(profile.date_of_birth, self.child_birth_date(10))
+        self.assertEqual(link.status, ParentLink.Status.APPROVED)
+        self.assertEqual(link.consent_given_by, self.parent)
+        self.assertIsNotNone(link.consent_given_at)
+        self.assertEqual(link.decided_at, link.consent_given_at)
+        self.assertEqual(link.setup_email_sent_at, link.consent_given_at)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [child.email])
+
+    def test_child_setup_sets_password_verifies_email_and_link_is_single_use(self):
+        self.register_child()
+        setup_url = mail.outbox[0].body.splitlines()[-1]
+        response = self.client.get(setup_url)
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            setup_url,
+            {
+                "new_password1": "Difficult-Child-Password-928!",
+                "new_password2": "Difficult-Child-Password-928!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "accounts/child_setup_success.html")
+        child = User.objects.get(email="casey@example.com")
+        self.assertTrue(child.has_usable_password())
+        self.assertTrue(child.check_password("Difficult-Child-Password-928!"))
+        self.assertIsNotNone(child.email_verified_at)
+        self.assertEqual(response.wsgi_request.user, self.parent)
+        self.assertEqual(self.client.get(setup_url).status_code, 400)
+
+    def test_expired_child_setup_link_is_rejected(self):
+        self.register_child()
+        setup_url = mail.outbox[0].body.splitlines()[-1]
+        expired_now = datetime.now() + timedelta(days=4)
+        with patch(
+            "django.contrib.auth.tokens.PasswordResetTokenGenerator._now",
+            return_value=expired_now,
+        ):
+            response = self.client.get(setup_url)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(User.objects.get(email="casey@example.com").email_verified_at)
+
+    def test_missing_consent_age_limit_and_duplicate_email_are_rejected(self):
+        cases = (
+            self.registration_data(consent=""),
+            self.registration_data(
+                email="thirteen@example.com",
+                date_of_birth=self.child_birth_date(13).isoformat(),
+            ),
+            self.registration_data(email=self.parent.email),
+        )
+        for data in cases:
+            with self.subTest(data=data):
+                response = self.register_child(data)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(
+                    User.objects.filter(email__iexact=data["email"]).exclude(
+                        pk=self.parent.pk
+                    ).exists()
+                )
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_parent_can_resend_setup_email_after_cooldown_only(self):
+        self.register_child()
+        child = User.objects.get(email="casey@example.com")
+        link = ParentLink.objects.get(student=child, parent=self.parent)
+        resend_url = reverse(
+            "accounts:resend_child_setup_email",
+            args=(child.pk,),
+        )
+
+        response = self.client.post(resend_url)
+        self.assertRedirects(response, reverse("accounts:parent_dashboard"))
+        self.assertEqual(len(mail.outbox), 1)
+
+        link.setup_email_sent_at = timezone.now() - timedelta(minutes=6)
+        link.save(update_fields=("setup_email_sent_at",))
+        self.client.post(resend_url)
+        self.assertEqual(len(mail.outbox), 2)
+
+        other_parent = User.objects.create_user(
+            email="other-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.client.force_login(other_parent)
+        self.assertEqual(self.client.post(resend_url).status_code, 404)

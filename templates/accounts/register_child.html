@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Register a child | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Register a child under 13</h1>
+    <p>We'll email your child a link to set their password and verify their email.</p>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-primary align-self-start" type="submit">
+            Create child account
+        </button>
+    </form>
+{% endblock %}

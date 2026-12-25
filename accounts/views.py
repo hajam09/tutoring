@@ -1,26 +1,50 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required, login_required
+from django.contrib.auth.forms import SetPasswordForm
+from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import HttpResponseNotAllowed
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.contrib import messages
 from django.utils import timezone
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
-from .forms import ProfileForm, RegistrationForm, ResendVerificationForm
-from .models import ParentProfile, StudentProfile
+from .forms import (
+    ParentChildRegistrationForm,
+    ParentCodeRequestForm,
+    ProfileForm,
+    RegistrationForm,
+    ResendVerificationForm,
+)
+from .models import ParentLink, ParentProfile, StudentProfile
 from .permissions import (
     RoleRequiredMixin,
     role_required,
     verified_email_required,
 )
-from .services import format_parent_link_code
+from .services import (
+    ActiveParentLinkExists,
+    ParentCodeLookupRefused,
+    cancel_parent_link,
+    decide_parent_link,
+    format_parent_link_code,
+    get_approved_children,
+    lookup_parent_by_code,
+    request_parent_link,
+    end_parent_link,
+)
 from .verification import (
+    CHILD_SETUP_RESEND_COOLDOWN,
     EMAIL_VERIFICATION_MAX_AGE,
     EMAIL_VERIFICATION_RESEND_COOLDOWN,
     EMAIL_VERIFICATION_SALT,
     send_verification_email,
+    send_child_setup_email,
 )
 
 User = get_user_model()
@@ -164,6 +188,17 @@ class StudentDashboardView(RoleRequiredMixin, TemplateView):
     allowed_roles = (User.Role.STUDENT,)
     template_name = "accounts/student_dashboard.html"
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["student_profile"] = self.request.user.student_profile
+        context["parent_links"] = (
+            ParentLink.objects.filter(student=self.request.user)
+            .select_related("parent")
+            .order_by("-requested_at")
+        )
+        context["parent_code_form"] = ParentCodeRequestForm()
+        return context
+
 
 class ParentDashboardView(RoleRequiredMixin, TemplateView):
     allowed_roles = (User.Role.PARENT,)
@@ -175,7 +210,237 @@ class ParentDashboardView(RoleRequiredMixin, TemplateView):
             context["parent_link_code"] = format_parent_link_code(
                 self.request.user.parent_profile.link_code
             )
+            context["pending_parent_links"] = (
+                ParentLink.objects.filter(
+                    parent=self.request.user,
+                    status=ParentLink.Status.PENDING,
+                )
+                .select_related("student")
+                .order_by("requested_at")
+            )
+            context["approved_children"] = get_approved_children(self.request.user)
         return context
+
+
+@role_required(User.Role.PARENT)
+@verified_email_required
+def register_child(request):
+    if request.method == "POST":
+        form = ParentChildRegistrationForm(request.POST)
+        if form.is_valid():
+            now = timezone.now()
+            with transaction.atomic():
+                child = User.objects.create_user(
+                    email=form.cleaned_data["email"],
+                    role=User.Role.STUDENT,
+                    password=None,
+                    first_name=form.cleaned_data["first_name"],
+                    last_name=form.cleaned_data["last_name"],
+                )
+                profile = child.student_profile
+                profile.date_of_birth = form.cleaned_data["date_of_birth"]
+                profile.save(update_fields=("date_of_birth", "updated_at"))
+                link = ParentLink.objects.create(
+                    student=child,
+                    parent=request.user,
+                    status=ParentLink.Status.APPROVED,
+                    decided_at=now,
+                    consent_given_at=now,
+                    consent_given_by=request.user,
+                    setup_email_sent_at=now,
+                )
+                send_child_setup_email(request, child)
+            return redirect("accounts:parent_dashboard")
+    else:
+        form = ParentChildRegistrationForm()
+
+    return render(request, "accounts/register_child.html", {"form": form})
+
+
+@login_not_required
+def set_child_password(request, uidb64, token):
+    try:
+        user_id = force_str(urlsafe_base64_decode(uidb64))
+    except (TypeError, ValueError, OverflowError, UnicodeDecodeError):
+        user_id = None
+
+    user = User.objects.filter(pk=user_id).first() if user_id else None
+    if (
+        user is None
+        or user.role != User.Role.STUDENT
+        or user.is_email_verified
+        or user.has_usable_password()
+        or not default_token_generator.check_token(user, token)
+    ):
+        return render(request, "accounts/child_setup_invalid.html", status=400)
+
+    if request.method == "POST":
+        with transaction.atomic():
+            user = User.objects.select_for_update().filter(pk=user.pk).first()
+            if (
+                user is None
+                or user.role != User.Role.STUDENT
+                or user.is_email_verified
+                or user.has_usable_password()
+                or not default_token_generator.check_token(user, token)
+            ):
+                return render(
+                    request,
+                    "accounts/child_setup_invalid.html",
+                    status=400,
+                )
+
+            form = SetPasswordForm(user, request.POST)
+            if form.is_valid():
+                user = form.save(commit=False)
+                user.email_verified_at = timezone.now()
+                user.save(update_fields=("password", "email_verified_at", "updated_at"))
+                return render(request, "accounts/child_setup_success.html")
+    else:
+        form = SetPasswordForm(user)
+
+    return render(
+        request,
+        "accounts/set_child_password.html",
+        {"form": form},
+    )
+
+
+@require_POST
+@role_required(User.Role.PARENT)
+@verified_email_required
+def resend_child_setup_email(request, child_id):
+    now = timezone.now()
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update().select_related("student"),
+            parent=request.user,
+            student_id=child_id,
+            status=ParentLink.Status.APPROVED,
+        )
+        child = link.student
+        sent_at = link.setup_email_sent_at
+        if (
+            not child.is_email_verified
+            and not child.has_usable_password()
+            and (
+                sent_at is None
+                or now - sent_at >= CHILD_SETUP_RESEND_COOLDOWN
+            )
+        ):
+            send_child_setup_email(request, child)
+            link.setup_email_sent_at = now
+            link.save(update_fields=("setup_email_sent_at", "updated_at"))
+
+    messages.success(
+        request,
+        "If the child still needs to set a password, a setup email has been sent.",
+    )
+    return redirect("accounts:parent_dashboard")
+
+
+@require_POST
+@role_required(User.Role.STUDENT)
+@verified_email_required
+def request_parent_link_view(request):
+    form = ParentCodeRequestForm(request.POST)
+    if not form.is_valid():
+        messages.error(
+            request,
+            "We couldn't send a link request. Check the code or try again later.",
+        )
+        return redirect("accounts:student_dashboard")
+
+    try:
+        parent_profile = lookup_parent_by_code(
+            form.cleaned_data["code"],
+            request.user,
+            request.META.get("REMOTE_ADDR", ""),
+        )
+        request_parent_link(request.user, parent_profile.user)
+    except (ParentCodeLookupRefused, ActiveParentLinkExists):
+        messages.error(
+            request,
+            "We couldn't send a link request. Check the code or try again later.",
+        )
+        return redirect("accounts:student_dashboard")
+
+    messages.success(request, "Your request has been sent.")
+    return redirect("accounts:student_dashboard")
+
+
+@require_POST
+@role_required(User.Role.PARENT)
+@verified_email_required
+def decide_parent_link_view(request, link_id, decision):
+    if decision not in (ParentLink.Status.APPROVED, ParentLink.Status.REJECTED):
+        raise PermissionDenied
+
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update(),
+            pk=link_id,
+            parent=request.user,
+        )
+        result = decide_parent_link(link, decision)
+        if result is None:
+            raise PermissionDenied
+    return redirect("accounts:parent_dashboard")
+
+
+@require_POST
+@role_required(User.Role.STUDENT)
+@verified_email_required
+def cancel_parent_link_view(request, link_id):
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update(),
+            pk=link_id,
+            student=request.user,
+        )
+        if cancel_parent_link(link) is None:
+            raise PermissionDenied
+    return redirect("accounts:student_dashboard")
+
+
+@require_POST
+@role_required(User.Role.STUDENT)
+@verified_email_required
+def student_end_parent_link_view(request, link_id):
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update().select_related("student"),
+            pk=link_id,
+            student=request.user,
+        )
+        if link.status == ParentLink.Status.ENDED:
+            return redirect("accounts:student_dashboard")
+        if link.status != ParentLink.Status.APPROVED:
+            raise PermissionDenied
+        if request.user.student_profile.is_minor:
+            raise PermissionDenied
+        end_parent_link(link)
+    return redirect("accounts:student_dashboard")
+
+
+@require_POST
+@role_required(User.Role.PARENT)
+@verified_email_required
+def parent_end_parent_link_view(request, link_id):
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update().select_related("student"),
+            pk=link_id,
+            parent=request.user,
+        )
+        if link.status == ParentLink.Status.ENDED:
+            return redirect("accounts:parent_dashboard")
+        if link.status != ParentLink.Status.APPROVED:
+            raise PermissionDenied
+        if link.student.student_profile.is_minor:
+            raise PermissionDenied
+        end_parent_link(link)
+    return redirect("accounts:parent_dashboard")
 
 
 @role_required(User.Role.PARENT)
