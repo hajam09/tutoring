@@ -4,6 +4,7 @@ from django.conf.urls.static import static
 from django.shortcuts import render
 from django.urls import include, path
 
+from accounts.permissions import InteractionPermissionDenied
 from . import views
 
 urlpatterns = [
@@ -17,6 +18,12 @@ handler404 = "tutoring.urls.page_not_found"
 
 
 def permission_denied(request, exception=None):
+    if isinstance(exception, InteractionPermissionDenied):
+        return render(
+            request,
+            "accounts/interaction_denied.html",
+            status=403,
+        )
     return render(request, "403.html", status=403)
 
 

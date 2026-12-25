@@ -35,3 +35,10 @@ views with Django's `@login_not_required`. For authenticated views, use
 `VerifiedEmailRequiredMixin` when verification is required. Object detail views
 should use `OwnershipRequiredMixin` and an `owner_field` pointing to the user
 relation, so users only fetch their own objects.
+
+Every view or service that books, pays, posts or messages must also enforce
+`@interaction_required` or `InteractionRequiredMixin` for views, and call
+`can_interact(student)` for service operations. This applies when a parent or
+admin acts on a student's behalf as well as when the student acts directly.
+The check requires verified email for everyone and an approved link to an
+active, verified parent for students under 18.

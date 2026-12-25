@@ -24,6 +24,7 @@ from .forms import (
 from .models import ParentLink, ParentProfile, StudentProfile
 from .permissions import (
     RoleRequiredMixin,
+    has_active_verified_parent_link,
     role_required,
     verified_email_required,
 )
@@ -197,6 +198,17 @@ class StudentDashboardView(RoleRequiredMixin, TemplateView):
             .order_by("-requested_at")
         )
         context["parent_code_form"] = ParentCodeRequestForm()
+        context["unlinked_minor"] = (
+            context["student_profile"].is_minor
+            and not has_active_verified_parent_link(self.request.user)
+        )
+        context["parent_link_status"] = (
+            "pending"
+            if context["parent_links"].filter(
+                status=ParentLink.Status.PENDING,
+            ).exists()
+            else "none"
+        )
         return context
 
 

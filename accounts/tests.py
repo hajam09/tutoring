@@ -22,9 +22,13 @@ from PIL import Image
 
 from .forms import MAX_PROFILE_PICTURE_SIZE
 from .permissions import (
+    InteractionPermissionDenied,
+    InteractionRequiredMixin,
     OwnershipRequiredMixin,
     RoleRequiredMixin,
     VerifiedEmailRequiredMixin,
+    can_interact,
+    interaction_required,
     role_required,
     verified_email_required,
 )
@@ -45,6 +49,7 @@ from .services import (
     request_parent_link,
 )
 from .verification import create_verification_token
+from tutoring.urls import permission_denied
 
 User = get_user_model()
 PROFILE_MODELS = {
@@ -530,6 +535,175 @@ class VerifiedEmailAccessTests(TestCase):
 
         with self.assertRaises(PermissionDenied):
             ProtectedClassView.as_view()(request)
+
+
+@interaction_required
+def interaction_protected_view(request):
+    return HttpResponse("interaction allowed")
+
+
+class InteractionProtectedView(InteractionRequiredMixin, View):
+    def get(self, request):
+        return HttpResponse("interaction allowed")
+
+    def post(self, request):
+        return HttpResponse("interaction allowed")
+
+
+class InteractionPermissionTests(TestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def create_student(self, email, date_of_birth=None, verified=True):
+        user = User.objects.create_user(
+            email=email,
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now() if verified else None,
+        )
+        user.student_profile.date_of_birth = date_of_birth
+        user.student_profile.save(update_fields=("date_of_birth",))
+        return user
+
+    def create_parent(self, email, active=True, verified=True):
+        return User.objects.create_user(
+            email=email,
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            is_active=active,
+            email_verified_at=timezone.now() if verified else None,
+        )
+
+    def add_link(self, student, parent, status):
+        return ParentLink.objects.create(
+            student=student,
+            parent=parent,
+            status=status,
+        )
+
+    def test_adults_are_not_restricted_but_all_users_need_verified_email(self):
+        adult = self.create_student("adult@example.com", date(1990, 1, 1))
+        unverified_adult = self.create_student(
+            "unverified-adult@example.com",
+            date(1990, 1, 1),
+            verified=False,
+        )
+
+        self.assertTrue(can_interact(adult))
+        self.assertFalse(can_interact(unverified_adult))
+
+    def test_day_before_and_on_eighteenth_birthday(self):
+        day_before = self.create_student(
+            "day-before@example.com",
+            date(2008, 7, 1),
+        )
+        eighteenth_birthday = self.create_student(
+            "eighteen@example.com",
+            date(2008, 6, 30),
+        )
+
+        with patch(
+            "accounts.models.timezone.localdate",
+            return_value=date(2026, 6, 30),
+        ):
+            self.assertTrue(day_before.student_profile.is_minor)
+            self.assertFalse(can_interact(day_before))
+            self.assertFalse(eighteenth_birthday.student_profile.is_minor)
+            self.assertTrue(can_interact(eighteenth_birthday))
+
+    def test_approved_link_to_active_verified_parent_allows_minor(self):
+        minor = self.create_student("minor@example.com", date(2012, 1, 1))
+        parent = self.create_parent("parent@example.com")
+        self.add_link(minor, parent, ParentLink.Status.APPROVED)
+
+        self.assertTrue(can_interact(minor))
+
+        parent.is_active = False
+        parent.save(update_fields=("is_active",))
+        self.assertFalse(can_interact(minor))
+
+        parent.is_active = True
+        parent.email_verified_at = None
+        parent.save(update_fields=("is_active", "email_verified_at"))
+        self.assertFalse(can_interact(minor))
+
+    def test_pending_rejected_cancelled_and_ended_links_do_not_allow_minor(self):
+        parent = self.create_parent("parent@example.com")
+        for index, status in enumerate(
+            (
+                ParentLink.Status.PENDING,
+                ParentLink.Status.REJECTED,
+                ParentLink.Status.CANCELLED,
+                ParentLink.Status.ENDED,
+            )
+        ):
+            with self.subTest(status=status):
+                student = self.create_student(
+                    f"minor-{index}@example.com",
+                    date(2012, 1, 1),
+                )
+                self.add_link(student, parent, status)
+                self.assertFalse(can_interact(student))
+
+    def test_missing_date_of_birth_is_minor_and_requires_a_parent_link(self):
+        student = self.create_student("missing-dob@example.com")
+        self.assertTrue(student.student_profile.is_minor)
+        self.assertFalse(can_interact(student))
+
+    def test_decorator_and_mixin_allow_adult_and_linked_minor(self):
+        adult = self.create_student("adult@example.com", date(1990, 1, 1))
+        minor = self.create_student("minor@example.com", date(2012, 1, 1))
+        parent = self.create_parent("parent@example.com")
+        self.add_link(minor, parent, ParentLink.Status.APPROVED)
+
+        for user in (adult, minor):
+            with self.subTest(user=user.email):
+                request = self.factory.get("/test-interaction/")
+                request.user = user
+                self.assertEqual(
+                    interaction_protected_view(request).status_code,
+                    200,
+                )
+
+                request = self.factory.get("/test-interaction/")
+                request.user = user
+                self.assertEqual(
+                    InteractionProtectedView.as_view()(request).status_code,
+                    200,
+                )
+
+    def test_direct_post_is_refused_for_unlinked_minor(self):
+        student = self.create_student("minor@example.com", date(2012, 1, 1))
+        request = self.factory.post("/test-interaction/")
+        request.user = student
+
+        with self.assertRaises(InteractionPermissionDenied) as raised:
+            interaction_protected_view(request)
+        with self.assertRaises(InteractionPermissionDenied):
+            InteractionProtectedView.as_view()(request)
+
+        request._messages = []
+        response = permission_denied(request, raised.exception)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn(b"Action not allowed", response.content)
+        self.assertContains(
+            response,
+            "need an approved link",
+            status_code=403,
+        )
+
+    def test_dashboard_shows_parent_link_status_for_unlinked_minor(self):
+        student = self.create_student("minor@example.com", date(2012, 1, 1))
+        self.client.force_login(student)
+
+        response = self.client.get(reverse("accounts:student_dashboard"))
+        self.assertContains(response, "Parent link status: none.")
+        self.assertContains(response, "Enter a parent code")
+
+        parent = self.create_parent("parent@example.com")
+        self.add_link(student, parent, ParentLink.Status.PENDING)
+        response = self.client.get(reverse("accounts:student_dashboard"))
+        self.assertContains(response, "Parent link status: pending.")
 
 
 @role_required(User.Role.TUTOR)

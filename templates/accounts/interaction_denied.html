@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Action not allowed | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Action not allowed</h1>
+    {% if user.is_authenticated and not user.is_email_verified %}
+        <p>Verify your email address before continuing.</p>
+        <a href="{% url 'accounts:resend_verification' %}">
+            Resend verification email
+        </a>
+    {% elif user.role == "STUDENT" %}
+        <p>
+            Students under 18 need an approved link to an active, verified
+            parent before they can book, pay, post or message.
+        </p>
+        <a class="btn btn-primary"
+           href="{% url 'accounts:student_dashboard' %}#parent-code-form">
+            Go to your dashboard to enter a parent code
+        </a>
+    {% else %}
+        <p>Your verified email address is required before continuing.</p>
+    {% endif %}
+{% endblock %}

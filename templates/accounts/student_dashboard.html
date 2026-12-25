@@ -5,8 +5,31 @@
 {% block content %}
     <h1>Student dashboard</h1>
     <p>Welcome, {{ user.get_full_name }}.</p>
+    {% if unlinked_minor %}
+        <div class="alert alert-warning" role="status">
+            <p>
+                As a student under 18, you need an approved link to an active,
+                verified parent before you can book, pay, post or message.
+            </p>
+            <p class="mb-0">Parent link status: {{ parent_link_status }}.</p>
+            {% if user.is_email_verified %}
+                <a class="btn btn-primary mt-2" href="#parent-code-form">
+                    Enter a parent code
+                </a>
+            {% else %}
+                <p class="mb-0 mt-2">
+                    Verify your email before requesting a parent link.
+                    <a href="{% url 'accounts:resend_verification' %}">
+                        Resend verification email
+                    </a>
+                </p>
+            {% endif %}
+        </div>
+    {% endif %}
     {% if user.is_email_verified %}
-        <section class="mt-4" aria-labelledby="request-parent-heading">
+        <section id="parent-code-form"
+                 class="mt-4"
+                 aria-labelledby="request-parent-heading">
             <h2 id="request-parent-heading">Link to a parent</h2>
             <form method="post" action="{% url 'accounts:request_parent_link' %}">
                 {% csrf_token %}
