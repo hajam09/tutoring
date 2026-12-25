@@ -343,7 +343,9 @@ def resend_child_setup_email(request, child_id):
         link = get_object_or_404(
             ParentLink.objects.select_for_update().select_related("student"),
             parent=request.user,
-            student_id=child_id,
+            student_id__in=get_approved_children(request.user)
+            .filter(pk=child_id)
+            .values("pk"),
             status=ParentLink.Status.APPROVED,
         )
         child = link.student
@@ -452,6 +454,29 @@ def student_end_parent_link_view(request, link_id):
 
 
 @require_POST
+@role_required(User.Role.STUDENT)
+@verified_email_required
+def keep_parent_access_view(request, link_id):
+    with transaction.atomic():
+        link = get_object_or_404(
+            ParentLink.objects.select_for_update(),
+            pk=link_id,
+            student=request.user,
+            status=ParentLink.Status.APPROVED,
+        )
+        profile = StudentProfile.objects.select_for_update().get(
+            user=request.user,
+        )
+        if profile.is_minor:
+            raise PermissionDenied
+        if link.adult_consent_at is None:
+            link.adult_consent_at = timezone.now()
+            link.save(update_fields=("adult_consent_at", "updated_at"))
+    messages.success(request, "Parent access has been kept.")
+    return redirect("accounts:student_dashboard")
+
+
+@require_POST
 @role_required(User.Role.PARENT)
 @verified_email_required
 def parent_end_parent_link_view(request, link_id):
@@ -460,6 +485,7 @@ def parent_end_parent_link_view(request, link_id):
             ParentLink.objects.select_for_update().select_related("student"),
             pk=link_id,
             parent=request.user,
+            student_id__in=get_approved_children(request.user).values("pk"),
         )
         if link.status == ParentLink.Status.ENDED:
             return redirect("accounts:parent_dashboard")

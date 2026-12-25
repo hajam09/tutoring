@@ -72,6 +72,7 @@ class ParentProfileAdmin(admin.ModelAdmin):
 class ParentLinkAdmin(admin.ModelAdmin):
     list_display = ("student", "parent", "status", "requested_at", "decided_at", "ended_at")
     list_filter = ("status",)
+    readonly_fields = ("adult_consent_at", "adult_lapse_notified_at")
     search_fields = (
         "student__email",
         "student__first_name",

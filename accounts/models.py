@@ -241,6 +241,8 @@ class ParentLink(BaseModel):
         related_name="consented_parent_links",
     )
     setup_email_sent_at = models.DateTimeField(null=True, blank=True)
+    adult_consent_at = models.DateTimeField(null=True, blank=True)
+    adult_lapse_notified_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [

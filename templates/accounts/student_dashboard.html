@@ -55,6 +55,32 @@
                                 Cancel request
                             </button>
                         </form>
+                    {% elif link.status == "approved" and not student_profile.is_minor and not link.adult_consent_at %}
+                        <div class="mt-3">
+                            <p>
+                                You are 18 or over, so parent access has lapsed.
+                                If you keep access, this parent can view your
+                                name, picture, email, date of birth, age and
+                                link date. They cannot edit your account, and
+                                you can end access at any time.
+                            </p>
+                            <form method="post"
+                                  action="{% url 'accounts:keep_parent_access' link.pk %}"
+                                  class="d-inline">
+                                {% csrf_token %}
+                                <button class="btn btn-primary" type="submit">
+                                    Keep parent access
+                                </button>
+                            </form>
+                            <form method="post"
+                                  action="{% url 'accounts:student_end_parent_link' link.pk %}"
+                                  class="d-inline">
+                                {% csrf_token %}
+                                <button class="btn btn-outline-danger" type="submit">
+                                    End link
+                                </button>
+                            </form>
+                        </div>
                     {% elif link.status == "approved" and not student_profile.is_minor %}
                         <form method="post"
                               action="{% url 'accounts:student_end_parent_link' link.pk %}">

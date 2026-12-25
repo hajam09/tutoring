@@ -10,6 +10,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.http import Http404, HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
@@ -48,6 +49,7 @@ from .services import (
     get_approved_children,
     lookup_parent_by_code,
     request_parent_link,
+    decide_parent_link,
 )
 from .verification import create_verification_token
 from tutoring.urls import permission_denied
@@ -1190,6 +1192,7 @@ URL_ACCESS_TABLE = {
     "accounts:decide_parent_link": "parent_action",
     "accounts:cancel_parent_link": "student_action",
     "accounts:student_end_parent_link": "student_action",
+    "accounts:keep_parent_access": "student_action",
     "accounts:parent_end_parent_link": "parent_action",
     "accounts:register_child": "verified_parent",
     "accounts:set_child_password": "public",
@@ -1281,6 +1284,7 @@ class TableDrivenPermissionsTests(TestCase):
             "accounts:cancel_parent_link": {"link_id": 999999},
             "accounts:student_end_parent_link": {"link_id": 999999},
             "accounts:parent_end_parent_link": {"link_id": 999999},
+            "accounts:keep_parent_access": {"link_id": 999999},
             "accounts:parent_child_detail": {
                 "profile_uuid": self.users["student"].student_profile.uuid,
             },
@@ -1308,6 +1312,7 @@ class TableDrivenPermissionsTests(TestCase):
             "accounts:decide_parent_link",
             "accounts:cancel_parent_link",
             "accounts:student_end_parent_link",
+            "accounts:keep_parent_access",
             "accounts:parent_end_parent_link",
             "accounts:resend_child_setup_email",
         }:
@@ -1712,12 +1717,19 @@ class ParentLinkWorkflowTests(TestCase):
         profile.save(update_fields=("date_of_birth",))
         return user
 
-    def make_link(self, student=None, parent=None, status=ParentLink.Status.PENDING):
+    def make_link(
+        self,
+        student=None,
+        parent=None,
+        status=ParentLink.Status.PENDING,
+        adult_consent_at=None,
+    ):
         return ParentLink.objects.create(
             student=student or self.student,
             parent=parent or self.parent,
             status=status,
             decided_at=timezone.now() if status != ParentLink.Status.PENDING else None,
+            adult_consent_at=adult_consent_at,
         )
 
     def test_student_requests_link_and_parent_approves_idempotently(self):
@@ -1863,6 +1875,7 @@ class ParentLinkWorkflowTests(TestCase):
         parent_link = self.make_link(
             student=self.other_student,
             status=ParentLink.Status.APPROVED,
+            adult_consent_at=timezone.now(),
         )
         self.client.force_login(self.parent)
         response = self.client.post(
@@ -1873,7 +1886,11 @@ class ParentLinkWorkflowTests(TestCase):
         self.assertEqual(parent_link.status, ParentLink.Status.ENDED)
 
     def test_approved_children_helper_returns_only_approved_students(self):
-        self.make_link(student=self.student, status=ParentLink.Status.APPROVED)
+        self.make_link(
+            student=self.student,
+            status=ParentLink.Status.APPROVED,
+            adult_consent_at=timezone.now(),
+        )
         self.make_link(student=self.other_student, status=ParentLink.Status.REJECTED)
 
         self.assertEqual(
@@ -2035,6 +2052,7 @@ class ParentDashboardChildrenTests(TestCase):
         status=ParentLink.Status.APPROVED,
         linked_at=None,
         picture=None,
+        adult_consent_at=None,
     ):
         child = User.objects.create_user(
             email=f"{local_part}@example.com",
@@ -2058,6 +2076,7 @@ class ParentDashboardChildrenTests(TestCase):
                 if status == ParentLink.Status.APPROVED
                 else None
             ),
+            adult_consent_at=adult_consent_at,
         )
         return child, link
 
@@ -2092,7 +2111,11 @@ class ParentDashboardChildrenTests(TestCase):
         self.assertContains(response, minor.picture.url)
         self.assertContains(response, str(minor.student_profile.uuid))
 
-        adult, _ = self.create_child("adult", date(1990, 1, 1))
+        adult, _ = self.create_child(
+            "adult",
+            date(1990, 1, 1),
+            adult_consent_at=timezone.now(),
+        )
         another_minor, _ = self.create_child("another", date(2013, 5, 1))
         response = self.client.get(reverse("accounts:parent_dashboard"))
 
@@ -2108,6 +2131,7 @@ class ParentDashboardChildrenTests(TestCase):
             "casey",
             date(2000, 1, 1),
             linked_at=linked_at,
+            adult_consent_at=timezone.now(),
         )
 
         with patch(
@@ -2205,3 +2229,192 @@ class ParentDashboardChildrenTests(TestCase):
             self.client.get(reverse("accounts:parent_dashboard"))
 
         self.assertEqual(len(one_child_queries), len(many_children_queries))
+
+
+class AdultParentAccessTests(TestCase):
+    def create_parent(self, email="parent@example.com"):
+        return User.objects.create_user(
+            email=email,
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+
+    def create_student(self, email, date_of_birth):
+        student = User.objects.create_user(
+            email=email,
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        profile = student.student_profile
+        profile.date_of_birth = date_of_birth
+        profile.save(update_fields=("date_of_birth",))
+        return student
+
+    def create_link(self, student, parent, status=ParentLink.Status.APPROVED):
+        return ParentLink.objects.create(
+            student=student,
+            parent=parent,
+            status=status,
+            decided_at=(
+                timezone.now()
+                if status != ParentLink.Status.PENDING
+                else None
+            ),
+        )
+
+    def test_parent_access_lapses_before_on_and_after_eighteenth_birthday(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "student@example.com",
+            date(2008, 6, 29),
+        )
+        self.create_link(student, parent)
+
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 28),
+        ):
+            self.assertIn(student, get_approved_children(parent))
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            self.assertNotIn(student, get_approved_children(parent))
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 30),
+        ):
+            self.assertNotIn(student, get_approved_children(parent))
+
+    def test_february_29_birthday_lapses_on_march_first_in_nonleap_year(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "leap-day@example.com",
+            date(2008, 2, 29),
+        )
+        self.create_link(student, parent)
+
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 2, 28),
+        ):
+            self.assertIn(student, get_approved_children(parent))
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 3, 1),
+        ):
+            self.assertNotIn(student, get_approved_children(parent))
+
+    def test_request_at_seventeen_stays_lapsed_when_approved_at_eighteen(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "seventeen@example.com",
+            date(2008, 6, 29),
+        )
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 28),
+        ):
+            link = request_parent_link(student, parent)
+        self.assertIsNone(link.adult_consent_at)
+
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            decide_parent_link(link, ParentLink.Status.APPROVED)
+            self.assertNotIn(student, get_approved_children(parent))
+
+        link.refresh_from_db()
+        self.assertIsNone(link.adult_consent_at)
+
+    def test_adult_initiated_link_records_consent_and_preserves_parent_access(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "adult@example.com",
+            date(2008, 6, 29),
+        )
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            link = request_parent_link(student, parent)
+            self.assertIsNotNone(link.adult_consent_at)
+            decide_parent_link(link, ParentLink.Status.APPROVED)
+            self.assertIn(student, get_approved_children(parent))
+
+    def test_student_can_keep_then_end_access_and_parent_cannot_keep(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "adult@example.com",
+            date(2008, 6, 29),
+        )
+        link = self.create_link(student, parent)
+        keep_url = reverse("accounts:keep_parent_access", args=(link.pk,))
+        detail_url = reverse(
+            "accounts:parent_child_detail",
+            args=(student.student_profile.uuid,),
+        )
+        self.client.force_login(student)
+
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            dashboard = self.client.get(reverse("accounts:student_dashboard"))
+            self.assertContains(dashboard, "Keep parent access")
+            self.assertContains(dashboard, "date of birth, age")
+            self.assertContains(dashboard, "They cannot edit your account")
+
+        self.client.force_login(parent)
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            self.assertEqual(self.client.get(detail_url).status_code, 404)
+            self.assertEqual(self.client.post(keep_url).status_code, 403)
+
+        self.client.force_login(student)
+        response = self.client.post(keep_url)
+        self.assertRedirects(response, reverse("accounts:student_dashboard"))
+        link.refresh_from_db()
+        self.assertIsNotNone(link.adult_consent_at)
+
+        self.client.force_login(parent)
+        with patch(
+            "accounts.services.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            self.assertEqual(self.client.get(detail_url).status_code, 200)
+
+        self.client.force_login(student)
+        end_url = reverse("accounts:student_end_parent_link", args=(link.pk,))
+        self.assertEqual(self.client.post(end_url).status_code, 302)
+        link.refresh_from_db()
+        self.assertEqual(link.status, ParentLink.Status.ENDED)
+
+        self.client.force_login(parent)
+        self.assertEqual(self.client.get(detail_url).status_code, 404)
+
+    def test_lapse_notification_command_sends_once_to_student_and_parent(self):
+        parent = self.create_parent()
+        student = self.create_student(
+            "adult@example.com",
+            date(2008, 6, 29),
+        )
+        link = self.create_link(student, parent)
+
+        with patch(
+            "accounts.models.timezone.localdate",
+            return_value=date(2026, 6, 29),
+        ):
+            call_command("notify_lapsed_parent_links", verbosity=0)
+            call_command("notify_lapsed_parent_links", verbosity=0)
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [student.email])
+        self.assertEqual(mail.outbox[0].bcc, [parent.email])
+        link.refresh_from_db()
+        self.assertIsNotNone(link.adult_lapse_notified_at)

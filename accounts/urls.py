@@ -126,6 +126,11 @@ urlpatterns = [
         name="student_end_parent_link",
     ),
     path(
+        "parent-links/<int:link_id>/keep/",
+        views.keep_parent_access_view,
+        name="keep_parent_access",
+    ),
+    path(
         "parent-links/<int:link_id>/parent-end/",
         views.parent_end_parent_link_view,
         name="parent_end_parent_link",
