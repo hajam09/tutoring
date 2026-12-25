@@ -8,8 +8,12 @@ from django.utils import timezone
 from accounts.models import User
 from accounts.permissions import role_required
 
-from .forms import TutorProfileForm
-from .models import TeachingFeature, TutorProfile
+from .forms import EducationDeleteForm, EducationForm, TutorProfileForm
+from .models import Education, TeachingFeature, TutorProfile
+
+
+def _education_entries(profile):
+    return profile.education.order_by("-start_date", "-pk")
 
 
 @role_required(User.Role.TUTOR)
@@ -55,7 +59,66 @@ def edit_profile(request):
             "form": form,
             "profile": profile,
             "preview_features": profile.teaching_features.filter(active=True),
+            "education_entries": _education_entries(profile),
         },
+    )
+
+
+@role_required(User.Role.TUTOR)
+def education_add(request):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    if request.method == "POST":
+        form = EducationForm(request.POST)
+        if form.is_valid():
+            education = form.save(commit=False)
+            education.tutor = profile
+            education.save()
+            messages.success(request, "Education entry added.")
+            return redirect("tutors:edit_profile")
+    else:
+        form = EducationForm()
+    return render(
+        request,
+        "tutors/education_form.html",
+        {"form": form, "title": "Add education"},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def education_edit(request, education_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    education = get_object_or_404(Education, pk=education_id, tutor=profile)
+    if request.method == "POST":
+        form = EducationForm(request.POST, instance=education)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Education entry updated.")
+            return redirect("tutors:edit_profile")
+    else:
+        form = EducationForm(instance=education)
+    return render(
+        request,
+        "tutors/education_form.html",
+        {"form": form, "title": "Edit education"},
+    )
+
+
+@role_required(User.Role.TUTOR)
+def education_delete(request, education_id):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    education = get_object_or_404(Education, pk=education_id, tutor=profile)
+    if request.method == "POST":
+        form = EducationDeleteForm(request.POST)
+        if form.is_valid():
+            education.delete()
+            messages.success(request, "Education entry deleted.")
+            return redirect("tutors:edit_profile")
+    else:
+        form = EducationDeleteForm()
+    return render(
+        request,
+        "tutors/education_confirm_delete.html",
+        {"form": form, "education": education},
     )
 
 
@@ -65,7 +128,11 @@ def public_profile(request, public_id):
         Prefetch(
             "teaching_features",
             queryset=TeachingFeature.objects.filter(active=True),
-        )
+        ),
+        Prefetch(
+            "education",
+            queryset=Education.objects.order_by("-start_date", "-pk"),
+        ),
     )
     profile = get_object_or_404(
         profiles.filter(

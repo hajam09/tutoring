@@ -1,10 +1,14 @@
+from datetime import date, timedelta
+
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .forms import TutorProfileForm
-from .models import TeachingFeature, TutorProfile
+from .forms import EducationForm, TutorProfileForm
+from .models import Education, TeachingFeature, TutorProfile
 
 User = get_user_model()
 
@@ -221,4 +225,219 @@ class TutorProfileTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("tutors:edit_profile")).status_code,
             403,
+        )
+
+
+class EducationTests(TestCase):
+    def setUp(self):
+        self.tutor = User.objects.create_user(
+            email="education.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            first_name="Alex",
+            last_name="Teacher",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.client.force_login(self.tutor)
+        self.today = timezone.localdate()
+        self.start_date = date(self.today.year - 3, 9, 1)
+
+    def create_education(self, **overrides):
+        values = {
+            "tutor": self.profile,
+            "school_name": "North University",
+            "qualification": "Bachelor of Science",
+            "start_date": self.start_date,
+            "end_date": None,
+        }
+        values.update(overrides)
+        return Education.objects.create(**values)
+
+    def test_valid_date_ranges_and_date_validation(self):
+        current_study = Education(
+            tutor=self.profile,
+            school_name="North University",
+            qualification="Bachelor of Science",
+            start_date=self.start_date,
+        )
+        current_study.full_clean()
+        self.assertIsNone(current_study.end_date)
+
+        expected_finish = Education(
+            tutor=self.profile,
+            school_name="North University",
+            qualification="Master of Science",
+            start_date=self.start_date,
+            end_date=self.today + timedelta(days=365),
+        )
+        expected_finish.full_clean()
+
+        before_start = Education(
+            tutor=self.profile,
+            school_name="North University",
+            qualification="Bachelor of Science",
+            start_date=self.today,
+            end_date=self.today - timedelta(days=1),
+        )
+        with self.assertRaises(ValidationError) as error:
+            before_start.full_clean()
+        self.assertIn("end_date", error.exception.message_dict)
+
+        future_start = Education(
+            tutor=self.profile,
+            school_name="North University",
+            qualification="Future Degree",
+            start_date=self.today + timedelta(days=1),
+        )
+        with self.assertRaises(ValidationError) as error:
+            future_start.full_clean()
+        self.assertIn("start_date", error.exception.message_dict)
+
+    def test_database_constraint_rejects_end_before_start(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.create_education(
+                    start_date=self.today,
+                    end_date=self.today - timedelta(days=1),
+                )
+
+    def test_form_rejects_contact_details_in_school_and_qualification(self):
+        for field_name in ("school_name", "qualification"):
+            for value in (
+                "contact@example.com",
+                "https://example.com",
+                "example.co.uk",
+                "Call 07700 900000",
+            ):
+                data = {
+                    "school_name": "North University",
+                    "qualification": "Bachelor of Science",
+                    "start_date": self.start_date.isoformat(),
+                    "end_date": "",
+                }
+                data[field_name] = value
+                with self.subTest(field=field_name, value=value):
+                    form = EducationForm(data)
+                    self.assertFalse(form.is_valid())
+                    self.assertIn(field_name, form.errors)
+
+    def test_tutor_can_add_edit_and_confirm_deletion(self):
+        add_url = reverse("tutors:education_add")
+        response = self.client.post(
+            add_url,
+            {
+                "school_name": "West College",
+                "qualification": "Diploma",
+                "start_date": self.start_date.isoformat(),
+                "end_date": "",
+                "tutor": 999999,
+            },
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        education = Education.objects.get(tutor=self.profile)
+        self.assertEqual(education.school_name, "West College")
+        self.assertEqual(education.qualification, "Diploma")
+
+        edit_url = reverse(
+            "tutors:education_edit",
+            kwargs={"education_id": education.pk},
+        )
+        response = self.client.post(
+            edit_url,
+            {
+                "school_name": "West College",
+                "qualification": "Advanced Diploma",
+                "start_date": self.start_date.isoformat(),
+                "end_date": "",
+                "tutor": 999999,
+            },
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        education.refresh_from_db()
+        self.assertEqual(education.qualification, "Advanced Diploma")
+        self.assertEqual(education.tutor, self.profile)
+
+        delete_url = reverse(
+            "tutors:education_delete",
+            kwargs={"education_id": education.pk},
+        )
+        self.assertEqual(self.client.get(delete_url).status_code, 200)
+        self.assertEqual(self.client.post(delete_url).status_code, 200)
+        self.assertTrue(Education.objects.filter(pk=education.pk).exists())
+        response = self.client.post(delete_url, {"confirm_delete": "on"})
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertFalse(Education.objects.filter(pk=education.pk).exists())
+
+    def test_other_tutor_gets_404_and_students_or_parents_get_403(self):
+        education = self.create_education()
+        edit_url = reverse(
+            "tutors:education_edit",
+            kwargs={"education_id": education.pk},
+        )
+        delete_url = reverse(
+            "tutors:education_delete",
+            kwargs={"education_id": education.pk},
+        )
+        other_tutor = User.objects.create_user(
+            email="another.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        self.assertEqual(self.client.get(delete_url).status_code, 404)
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            with self.subTest(role=role):
+                self.client.force_login(user)
+                self.assertEqual(
+                    self.client.get(reverse("tutors:education_add")).status_code,
+                    403,
+                )
+                self.assertEqual(self.client.get(edit_url).status_code, 403)
+                self.assertEqual(self.client.get(delete_url).status_code, 403)
+
+    def test_public_page_shows_newest_education_first_and_current_study(self):
+        older = self.create_education(
+            school_name="Older University",
+            qualification="Earlier Degree",
+            start_date=date(self.today.year - 12, 9, 1),
+            end_date=date(self.today.year - 8, 6, 1),
+        )
+        current = self.create_education(
+            school_name="Current University",
+            qualification="Current Degree",
+            start_date=date(self.today.year - 2, 9, 1),
+        )
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+
+        response = self.client.get(
+            reverse("tutors:public_profile", args=(self.profile.public_id,))
+        )
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertLess(
+            content.index(current.school_name),
+            content.index(older.school_name),
+        )
+        self.assertIn(f"{current.start_date.year}&ndash;", content)
+        self.assertIn("Present", content)
+        self.assertIn(f"{older.start_date.year}&ndash;", content)
+        self.assertIn(str(older.end_date.year), content)
+
+        self.profile.is_published = False
+        self.profile.save(update_fields=("is_published",))
+        self.assertEqual(
+            self.client.get(
+                reverse("tutors:public_profile", args=(self.profile.public_id,))
+            ).status_code,
+            404,
         )

@@ -52,5 +52,23 @@
                 </ul>
             </section>
         {% endif %}
+
+        {% if profile.education.all %}
+            <section class="mt-4" aria-labelledby="education-heading">
+                <h2 id="education-heading">Education</h2>
+                <ul>
+                    {% for entry in profile.education.all %}
+                        <li>
+                            {{ entry.qualification }} at {{ entry.school_name }}
+                            ({{ entry.start_date|date:"Y" }}&ndash;{% if entry.end_date %}
+                                {{ entry.end_date|date:"Y" }}
+                            {% else %}
+                                Present
+                            {% endif %})
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
     </article>
 {% endblock %}

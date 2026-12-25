@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>{{ title }}</h1>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" type="submit">Save education</button>
+            <a class="btn btn-outline-secondary" href="{% url 'tutors:edit_profile' %}">Cancel</a>
+        </div>
+    </form>
+{% endblock %}

@@ -3,7 +3,29 @@ from django.utils import timezone
 
 from accounts.forms import ProfilePictureField
 
-from .models import TeachingFeature, TutorProfile
+from .models import Education, TeachingFeature, TutorProfile
+
+
+class EducationForm(forms.ModelForm):
+    class Meta:
+        model = Education
+        fields = ("school_name", "qualification", "start_date", "end_date")
+        widgets = {
+            "start_date": forms.DateInput(attrs={"type": "date"}),
+            "end_date": forms.DateInput(attrs={"type": "date"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+
+
+class EducationDeleteForm(forms.Form):
+    confirm_delete = forms.BooleanField(
+        required=True,
+        label="I confirm I want to delete this education entry",
+    )
 
 
 class TutorProfileForm(forms.ModelForm):

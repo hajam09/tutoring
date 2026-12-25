@@ -4,6 +4,8 @@ import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F, Q
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import BaseModel
@@ -75,3 +77,45 @@ class TutorProfile(BaseModel):
 
     class Meta:
         db_table = "accounts_tutorprofile"
+
+
+class Education(BaseModel):
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="education",
+    )
+    school_name = models.CharField(
+        max_length=256,
+        validators=[validate_public_tutor_text],
+    )
+    qualification = models.CharField(
+        max_length=256,
+        validators=[validate_public_tutor_text],
+    )
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-start_date", "-pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(end_date__isnull=True) | Q(end_date__gte=F("start_date")),
+                name="education_end_date_on_or_after_start_date",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.end_date is not None and self.start_date is not None:
+            if self.end_date < self.start_date:
+                raise ValidationError(
+                    {"end_date": _("End date cannot be before start date.")}
+                )
+        if self.start_date is not None and self.start_date > timezone.localdate():
+            raise ValidationError(
+                {"start_date": _("Start date cannot be in the future.")}
+            )
+
+    def __str__(self):
+        return f"{self.qualification} - {self.school_name}"
