@@ -262,9 +262,16 @@ class TutorBadge(BaseModel):
     reviewed_at = models.DateTimeField(blank=True, null=True)
     expires_on = models.DateField(blank=True, null=True)
     rejection_reason = models.TextField(blank=True, default="")
+    certificate_issued_on = models.DateField(blank=True, null=True)
+    certificate_original_seen = models.BooleanField(default=False)
+    certificate_name_matches_identity = models.BooleanField(default=False)
+    children_barred_list_included = models.BooleanField(default=False)
 
     class Meta:
         ordering = ("-created_at", "-pk")
+        permissions = [
+            ("review_badges", "Can review tutor badges"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=("tutor", "badge_type"),
@@ -275,6 +282,37 @@ class TutorBadge(BaseModel):
 
     def __str__(self):
         return f"{self.tutor} - {self.badge_type}"
+
+
+class TutorBadgeAudit(models.Model):
+    tutor_badge = models.ForeignKey(
+        TutorBadge,
+        on_delete=models.SET_NULL,
+        related_name="audit_entries",
+        blank=True,
+        null=True,
+    )
+    application_id = models.BigIntegerField()
+    tutor_profile_id = models.BigIntegerField()
+    badge_code = models.CharField(max_length=32)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="tutor_badge_audit_entries",
+        blank=True,
+        null=True,
+    )
+    previous_status = models.CharField(max_length=16)
+    new_status = models.CharField(max_length=16)
+    reason = models.TextField(blank=True, default="")
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+
+    def __str__(self):
+        return f"{self.tutor_badge_id}: {self.previous_status} to {self.new_status}"
 
 
 class TeachingLevel(models.TextChoices):

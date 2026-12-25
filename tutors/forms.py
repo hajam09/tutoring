@@ -195,6 +195,73 @@ class TutorBadgeWithdrawForm(forms.Form):
     )
 
 
+class TutorBadgeReviewForm(forms.Form):
+    confirm = forms.BooleanField(
+        required=True,
+        label="I confirm this review decision",
+    )
+    reason = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    expires_on = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        label="Recheck date",
+    )
+    certificate_issued_on = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        label="Certificate issue date",
+    )
+    certificate_original_seen = forms.BooleanField(
+        required=False,
+        label="Original certificate seen",
+    )
+    certificate_name_matches_identity = forms.BooleanField(
+        required=False,
+        label="Name matches verified identity",
+    )
+    children_barred_list_included = forms.BooleanField(
+        required=False,
+        label="Children's barred list included",
+    )
+
+    def __init__(self, *args, target_status, badge_type, **kwargs):
+        self.target_status = target_status
+        self.badge_type = badge_type
+        super().__init__(*args, **kwargs)
+        if target_status == TutorBadge.Status.REJECTED:
+            self.fields["reason"].required = True
+            self.fields["reason"].label = "Rejection reason"
+        elif target_status == TutorBadge.Status.EXPIRED:
+            self.fields["reason"].required = True
+            self.fields["reason"].label = "Expiry or revocation reason"
+        if (
+            target_status == TutorBadge.Status.APPROVED
+            and badge_type.code in {"ENHANCED_DBS", "SC_CLEARANCE"}
+        ):
+            self.fields["expires_on"].required = True
+        if (
+            target_status == TutorBadge.Status.APPROVED
+            and badge_type.code == "ENHANCED_DBS"
+        ):
+            self.fields["certificate_issued_on"].required = True
+            for name in (
+                "certificate_original_seen",
+                "certificate_name_matches_identity",
+                "children_barred_list_included",
+            ):
+                self.fields[name].required = True
+
+    def clean(self):
+        cleaned_data = super().clean()
+        expires_on = cleaned_data.get("expires_on")
+        if expires_on and expires_on <= timezone.localdate():
+            self.add_error("expires_on", "The recheck date must be in the future.")
+        return cleaned_data
+
+
 class SubjectOfferedForm(forms.ModelForm):
     class Meta:
         model = SubjectOffered

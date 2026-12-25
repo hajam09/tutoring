@@ -36,6 +36,7 @@ from .models import (
     TutorProfile,
     TutorQualification,
     TutorBadge,
+    TutorBadgeAudit,
     SubjectOffered,
 )
 
@@ -350,7 +351,17 @@ def badge_application_add(request, badge_type_id):
         if form.is_valid():
             try:
                 with transaction.atomic():
-                    form.save()
+                    application = form.save()
+                    TutorBadgeAudit.objects.create(
+                        tutor_badge=application,
+                        application_id=application.pk,
+                        tutor_profile_id=profile.pk,
+                        badge_code=badge_type.code,
+                        changed_by=request.user,
+                        previous_status="NEW",
+                        new_status=TutorBadge.Status.PENDING,
+                        details={"event": "application_submitted"},
+                    )
             except IntegrityError:
                 form.add_error(
                     None,
@@ -386,6 +397,16 @@ def badge_application_withdraw(request, badge_id):
                     pk=application.pk,
                     tutor=profile,
                     status=TutorBadge.Status.PENDING,
+                )
+                TutorBadgeAudit.objects.create(
+                    tutor_badge=application,
+                    application_id=application.pk,
+                    tutor_profile_id=profile.pk,
+                    badge_code=application.badge_type.code,
+                    changed_by=request.user,
+                    previous_status=TutorBadge.Status.PENDING,
+                    new_status="WITHDRAWN",
+                    details={"event": "application_withdrawn"},
                 )
                 application.delete()
             messages.success(request, "Badge application withdrawn.")
@@ -520,9 +541,15 @@ def download_qualification_certificate(request, qualification_id):
     )
 
 
-@permission_required("tutors.view_tutorbadge", raise_exception=True)
 def download_badge_evidence(request, badge_id):
-    if not request.user.is_active or not request.user.is_staff:
+    if (
+        not request.user.is_active
+        or not request.user.is_staff
+        or not (
+            request.user.has_perm("tutors.view_tutorbadge")
+            or request.user.has_perm("tutors.review_badges")
+        )
+    ):
         raise PermissionDenied
     application = get_object_or_404(TutorBadge, pk=badge_id)
     evidence = application.evidence

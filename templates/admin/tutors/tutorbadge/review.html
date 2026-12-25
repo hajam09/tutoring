@@ -1,0 +1,27 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+    <h1>{{ title }}</h1>
+    <dl>
+        <dt>Tutor</dt>
+        <dd>{{ application.tutor.user.get_full_name }} ({{ application.tutor.user.email }})</dd>
+        <dt>Badge</dt>
+        <dd>{{ application.badge_type.name }}</dd>
+        <dt>Current status</dt>
+        <dd>{{ application.get_status_display }}</dd>
+        <dt>Tutor note</dt>
+        <dd>{{ application.tutor_note|linebreaksbr|default:"No note supplied." }}</dd>
+        <dt>Submitted</dt>
+        <dd>{{ application.created_at }}</dd>
+        {% if evidence_url %}
+            <dt>Evidence</dt>
+            <dd><a href="{{ evidence_url }}">Download private evidence</a></dd>
+        {% endif %}
+    </dl>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="default" type="submit">{{ action_label }}</button>
+        <a href="{% url 'admin:tutors_tutorbadge_changelist' %}">Cancel</a>
+    </form>
+{% endblock %}

@@ -2,10 +2,12 @@ import os
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
+from io import StringIO
 from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -37,7 +39,9 @@ from .models import (
     TutorProfile,
     TutorQualification,
     TutorBadge,
+    TutorBadgeAudit,
 )
+from .services import has_valid_badge
 
 User = get_user_model()
 
@@ -867,6 +871,12 @@ class TutorBadgeTests(TestCase):
         self.assertIsNone(application.expires_on)
         self.assertEqual(application.rejection_reason, "")
         self.assertEqual(application.tutor_note, "Sensitive tutor note")
+        self.assertTrue(
+            TutorBadgeAudit.objects.filter(
+                application_id=application.pk,
+                new_status=TutorBadge.Status.PENDING,
+            ).exists()
+        )
         evidence_name = application.evidence.name
         evidence_path = application.evidence.path
         self.assertRegex(
@@ -894,6 +904,12 @@ class TutorBadgeTests(TestCase):
         self.assertRedirects(response, reverse("tutors:my_badges"))
         self.assertFalse(TutorBadge.objects.filter(pk=application.pk).exists())
         self.assertFalse(os.path.exists(evidence_path))
+        withdrawal_audit = TutorBadgeAudit.objects.get(
+            application_id=application.pk,
+            new_status="WITHDRAWN",
+        )
+        self.assertIsNone(withdrawal_audit.tutor_badge)
+        self.assertEqual(withdrawal_audit.changed_by, self.tutor)
 
     def test_note_only_badges_require_a_confirming_contact_note(self):
         badge_type = BadgeType.objects.get(code="SC_CLEARANCE")
@@ -1055,6 +1071,331 @@ class TutorBadgeTests(TestCase):
             )
         finally:
             response.close()
+
+
+class TutorBadgeReviewTests(TestCase):
+    pdf_content = b"%PDF-1.7\nPrivate review evidence"
+
+    def setUp(self):
+        self.temporary_directory = TemporaryDirectory()
+        self.private_root = os.path.join(self.temporary_directory.name, "private")
+        self.settings_override = override_settings(
+            PRIVATE_MEDIA_ROOT=self.private_root,
+        )
+        self.settings_override.enable()
+        self.applicant = User.objects.create_user(
+            email="review-applicant@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.profile = self.applicant.tutor_profile
+        self.identity_type = BadgeType.objects.get(code="IDENTITY")
+        self.enhanced_dbs_type = BadgeType.objects.get(code="ENHANCED_DBS")
+        self.sc_clearance_type = BadgeType.objects.get(code="SC_CLEARANCE")
+        self.reviewer = self.create_reviewer("badge-reviewer@example.com")
+        self.client.force_login(self.reviewer)
+
+    def tearDown(self):
+        self.settings_override.disable()
+        self.temporary_directory.cleanup()
+
+    def create_reviewer(self, email):
+        reviewer = User.objects.create_user(
+            email=email,
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        permission = Permission.objects.get(
+            content_type__app_label="tutors",
+            codename="review_badges",
+        )
+        reviewer.user_permissions.add(permission)
+        return reviewer
+
+    def make_application(
+        self,
+        badge_type=None,
+        tutor=None,
+        status=TutorBadge.Status.PENDING,
+        evidence=None,
+        **overrides,
+    ):
+        return TutorBadge.objects.create(
+            tutor=tutor or self.profile,
+            badge_type=badge_type or self.identity_type,
+            status=status,
+            evidence=evidence,
+            **overrides,
+        )
+
+    def uploaded_pdf(self):
+        return SimpleUploadedFile(
+            "evidence.pdf",
+            self.pdf_content,
+            content_type="application/pdf",
+        )
+
+    def action_url(self, action, application):
+        return reverse(
+            f"admin:tutors_tutorbadge_{action}",
+            args=(application.pk,),
+        )
+
+    def test_queue_requires_review_permission_and_sorts_pending_oldest_first(self):
+        first_tutor = User.objects.create_user(
+            email="first-review-queue@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        second_tutor = User.objects.create_user(
+            email="second-review-queue@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        older = self.make_application(tutor=first_tutor.tutor_profile)
+        newer = self.make_application(tutor=second_tutor.tutor_profile)
+        TutorBadge.objects.filter(pk=older.pk).update(
+            created_at=timezone.now() - timedelta(days=2),
+        )
+
+        no_permission = User.objects.create_user(
+            email="badge-review-no-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        self.client.force_login(no_permission)
+        queue_url = reverse("admin:tutors_tutorbadge_changelist")
+        self.assertEqual(self.client.get(queue_url).status_code, 403)
+        self.assertEqual(
+            self.client.get(self.action_url("approve", older)).status_code,
+            403,
+        )
+
+        self.client.force_login(self.reviewer)
+        response = self.client.get(queue_url)
+        self.assertEqual(response.status_code, 200)
+        result_ids = [badge.pk for badge in response.context["cl"].result_list]
+        self.assertLess(result_ids.index(older.pk), result_ids.index(newer.pk))
+        self.assertIsNone(response.context["cl"].model_admin.actions)
+
+    def test_staff_cannot_review_their_own_application(self):
+        own_application = self.make_application(tutor=self.reviewer.tutor_profile)
+        self.assertEqual(
+            self.client.get(self.action_url("approve", own_application)).status_code,
+            403,
+        )
+
+    def test_approval_and_rejection_are_single_item_decisions_with_audit(self):
+        application = self.make_application(evidence=self.uploaded_pdf())
+        evidence_path = application.evidence.path
+        approve_url = self.action_url("approve", application)
+        self.assertEqual(self.client.get(approve_url).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(approve_url, {"confirm": "on"})
+        self.assertRedirects(
+            response,
+            reverse("admin:tutors_tutorbadge_changelist"),
+        )
+        application.refresh_from_db()
+        self.assertEqual(application.status, TutorBadge.Status.APPROVED)
+        self.assertEqual(application.reviewed_by, self.reviewer)
+        self.assertIsNotNone(application.reviewed_at)
+        self.assertFalse(application.evidence)
+        self.assertFalse(os.path.exists(evidence_path))
+        approval_audit = TutorBadgeAudit.objects.get(
+            tutor_badge=application,
+            new_status=TutorBadge.Status.APPROVED,
+        )
+        self.assertEqual(approval_audit.changed_by, self.reviewer)
+
+        self.assertEqual(
+            self.client.get(self.action_url("reject", application)).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.get(self.action_url("expire", application)).status_code,
+            200,
+        )
+
+        pending = self.make_application()
+        reject_url = self.action_url("reject", pending)
+        response = self.client.post(reject_url, {"confirm": "on"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("reason", response.context["form"].errors)
+        self.assertEqual(
+            TutorBadge.objects.get(pk=pending.pk).status,
+            TutorBadge.Status.PENDING,
+        )
+        response = self.client.post(
+            reject_url,
+            {"confirm": "on", "reason": "Evidence could not be verified."},
+        )
+        self.assertRedirects(
+            response,
+            reverse("admin:tutors_tutorbadge_changelist"),
+        )
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, TutorBadge.Status.REJECTED)
+        self.assertEqual(
+            pending.rejection_reason,
+            "Evidence could not be verified.",
+        )
+        self.assertTrue(
+            TutorBadgeAudit.objects.filter(
+                tutor_badge=pending,
+                previous_status=TutorBadge.Status.PENDING,
+                new_status=TutorBadge.Status.REJECTED,
+            ).exists()
+        )
+        self.client.force_login(self.applicant)
+        badges_response = self.client.get(reverse("tutors:my_badges"))
+        self.assertContains(badges_response, "Evidence could not be verified.")
+        self.assertContains(
+            badges_response,
+            reverse(
+                "tutors:badge_application_add",
+                kwargs={"badge_type_id": pending.badge_type_id},
+            ),
+        )
+
+    def test_approved_badge_can_be_revoked_with_reason_but_pending_cannot_expire(self):
+        pending = self.make_application()
+        self.assertEqual(self.client.get(self.action_url("expire", pending)).status_code, 409)
+
+        application = self.make_application(
+            status=TutorBadge.Status.APPROVED,
+            expires_on=timezone.localdate() + timedelta(days=20),
+            evidence=self.uploaded_pdf(),
+        )
+        evidence_path = application.evidence.path
+        expire_url = self.action_url("expire", application)
+        response = self.client.post(expire_url, {"confirm": "on"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("reason", response.context["form"].errors)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                expire_url,
+                {"confirm": "on", "reason": "Tutor requested revocation."},
+            )
+        self.assertRedirects(
+            response,
+            reverse("admin:tutors_tutorbadge_changelist"),
+        )
+        application.refresh_from_db()
+        self.assertEqual(application.status, TutorBadge.Status.EXPIRED)
+        self.assertFalse(application.evidence)
+        self.assertFalse(os.path.exists(evidence_path))
+        audit = TutorBadgeAudit.objects.get(
+            tutor_badge=application,
+            new_status=TutorBadge.Status.EXPIRED,
+        )
+        self.assertEqual(audit.reason, "Tutor requested revocation.")
+
+    def test_enhanced_dbs_approval_requires_identity_checklist_dates_and_expiry(self):
+        application = self.make_application(
+            badge_type=self.enhanced_dbs_type,
+            evidence=self.uploaded_pdf(),
+        )
+        approve_url = self.action_url("approve", application)
+        response = self.client.post(approve_url, {"confirm": "on"})
+        self.assertEqual(response.status_code, 200)
+        for field in (
+            "expires_on",
+            "certificate_issued_on",
+            "certificate_original_seen",
+            "certificate_name_matches_identity",
+            "children_barred_list_included",
+        ):
+            self.assertIn(field, response.context["form"].errors)
+
+        review_data = {
+            "confirm": "on",
+            "expires_on": (timezone.localdate() + timedelta(days=30)).isoformat(),
+            "certificate_issued_on": date(2026, 1, 15).isoformat(),
+            "certificate_original_seen": "on",
+            "certificate_name_matches_identity": "on",
+            "children_barred_list_included": "on",
+        }
+        response = self.client.post(approve_url, review_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "approved, current Identity badge is required")
+
+        self.make_application(
+            badge_type=self.identity_type,
+            status=TutorBadge.Status.APPROVED,
+        )
+        response = self.client.post(approve_url, review_data)
+        self.assertRedirects(
+            response,
+            reverse("admin:tutors_tutorbadge_changelist"),
+        )
+        application.refresh_from_db()
+        self.assertEqual(application.status, TutorBadge.Status.APPROVED)
+        self.assertEqual(application.expires_on, date.fromisoformat(review_data["expires_on"]))
+        self.assertEqual(application.certificate_issued_on, date(2026, 1, 15))
+        self.assertTrue(application.certificate_original_seen)
+        self.assertTrue(application.certificate_name_matches_identity)
+        self.assertTrue(application.children_barred_list_included)
+        audit = TutorBadgeAudit.objects.get(
+            tutor_badge=application,
+            new_status=TutorBadge.Status.APPROVED,
+        )
+        self.assertTrue(audit.details["children_barred_list_included"])
+
+    def test_recheck_dates_are_required_and_must_be_future(self):
+        application = self.make_application(badge_type=self.sc_clearance_type)
+        response = self.client.post(
+            self.action_url("approve", application),
+            {"confirm": "on", "expires_on": timezone.localdate().isoformat()},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("expires_on", response.context["form"].errors)
+        self.assertEqual(
+            TutorBadge.objects.get(pk=application.pk).status,
+            TutorBadge.Status.PENDING,
+        )
+
+    def test_has_valid_badge_checks_current_expiry_at_call_time(self):
+        application = self.make_application(
+            status=TutorBadge.Status.APPROVED,
+            expires_on=timezone.localdate() - timedelta(days=1),
+        )
+        self.assertFalse(has_valid_badge(self.profile, "IDENTITY"))
+        application.expires_on = timezone.localdate()
+        application.save(update_fields=("expires_on",))
+        self.assertTrue(has_valid_badge(self.profile, "IDENTITY"))
+        application.expires_on = timezone.localdate() + timedelta(days=1)
+        application.save(update_fields=("expires_on",))
+        self.assertTrue(has_valid_badge(self.profile, "IDENTITY"))
+
+    def test_expiry_command_is_idempotent_and_records_audit(self):
+        application = self.make_application(
+            status=TutorBadge.Status.APPROVED,
+            expires_on=timezone.localdate() - timedelta(days=1),
+            evidence=self.uploaded_pdf(),
+        )
+        evidence_path = application.evidence.path
+        first_output = StringIO()
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("expire_tutor_badges", stdout=first_output)
+        application.refresh_from_db()
+        self.assertEqual(application.status, TutorBadge.Status.EXPIRED)
+        self.assertFalse(application.evidence)
+        self.assertFalse(os.path.exists(evidence_path))
+        self.assertIn("Expired 1", first_output.getvalue())
+
+        second_output = StringIO()
+        call_command("expire_tutor_badges", stdout=second_output)
+        self.assertIn("Expired 0", second_output.getvalue())
+        self.assertEqual(
+            TutorBadgeAudit.objects.filter(
+                tutor_badge=application,
+                new_status=TutorBadge.Status.EXPIRED,
+            ).count(),
+            1,
+        )
 
 
 class SubjectOfferTests(TestCase):

@@ -16,6 +16,9 @@
                     <p><strong>Evidence guidance:</strong> {{ row.badge_type.evidence_guidance }}</p>
                     {% if row.application %}
                         <p>Status: {{ row.application.get_status_display }}</p>
+                        {% if row.application.status == "REJECTED" and row.application.rejection_reason %}
+                            <p>Reason: {{ row.application.rejection_reason }}</p>
+                        {% endif %}
                         {% if row.application.status == "PENDING" %}
                             <a class="btn btn-outline-danger btn-sm"
                                href="{% url 'tutors:badge_application_withdraw' row.application.pk %}">
