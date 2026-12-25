@@ -13,6 +13,7 @@ from accounts.models import User
 from accounts.permissions import role_required
 
 from .forms import (
+    AvailabilityGridForm,
     EducationDeleteForm,
     EducationForm,
     TutorProfileForm,
@@ -20,8 +21,12 @@ from .forms import (
     TutorQualificationForm,
     SubjectOfferedDeleteForm,
     SubjectOfferedForm,
+    availability_slot_field_name,
 )
 from .models import (
+    AVAILABILITY_PERIOD_HELP_TEXT,
+    AvailabilityPeriod,
+    AvailabilitySlot,
     Education,
     TeachingFeature,
     TutorProfile,
@@ -61,6 +66,29 @@ def _subject_offer_display(offers):
     }
 
 
+def _availability_grid(slots, form=None):
+    selected_slots = {(slot.day, slot.period) for slot in slots}
+    rows = []
+    for day, day_label in AvailabilitySlot.Day.choices:
+        cells = []
+        for period in AvailabilityPeriod:
+            field_name = availability_slot_field_name(day, period.value)
+            field = form[field_name] if form is not None else None
+            cells.append(
+                {
+                    "period_label": period.label,
+                    "is_available": (
+                        bool(field.value())
+                        if field is not None
+                        else (day, period.value) in selected_slots
+                    ),
+                    "field": field,
+                }
+            )
+        rows.append({"day_label": day_label, "cells": cells})
+    return rows
+
+
 @role_required(User.Role.TUTOR)
 def edit_profile(request):
     profile = get_object_or_404(
@@ -98,6 +126,7 @@ def edit_profile(request):
         form = TutorProfileForm(instance=profile, user=request.user)
 
     subject_offers = list(_subject_offers(profile))
+    availability_slots = list(profile.availability_slots.all())
     return render(
         request,
         "tutors/edit_profile.html",
@@ -108,6 +137,36 @@ def edit_profile(request):
             "education_entries": _education_entries(profile),
             "qualification_entries": _qualification_entries(profile),
             **_subject_offer_display(subject_offers),
+            "availability_grid": _availability_grid(availability_slots),
+            "availability_is_set": bool(availability_slots),
+        },
+    )
+
+
+@role_required(User.Role.TUTOR)
+def edit_availability(request):
+    profile = get_object_or_404(TutorProfile, user=request.user)
+    if request.method == "POST":
+        form = AvailabilityGridForm(request.POST)
+        if form.is_valid():
+            form.save(profile)
+            messages.success(request, "Your weekly availability has been saved.")
+            return redirect("tutors:edit_profile")
+        availability_slots = []
+    else:
+        availability_slots = list(profile.availability_slots.all())
+        form = AvailabilityGridForm(slots=availability_slots)
+
+    return render(
+        request,
+        "tutors/availability_edit.html",
+        {
+            "form": form,
+            "availability_grid": _availability_grid(
+                availability_slots,
+                form=form,
+            ),
+            "availability_help_text": AVAILABILITY_PERIOD_HELP_TEXT,
         },
     )
 
@@ -388,6 +447,10 @@ def public_profile(request, public_id):
                 "pk",
             ),
         ),
+        Prefetch(
+            "availability_slots",
+            queryset=AvailabilitySlot.objects.order_by("day", "period"),
+        ),
     )
     profile = get_object_or_404(
         profiles.filter(
@@ -399,9 +462,16 @@ def public_profile(request, public_id):
         user__role=User.Role.TUTOR,
         user__is_active=True,
     )
-    subject_offer_context = _subject_offer_display(profile.subject_offers.all())
+    subject_offers = list(profile.subject_offers.all())
+    availability_slots = list(profile.availability_slots.all())
+    subject_offer_context = _subject_offer_display(subject_offers)
     return render(
         request,
         "tutors/public_profile.html",
-        {"profile": profile, **subject_offer_context},
+        {
+            "profile": profile,
+            **subject_offer_context,
+            "availability_grid": _availability_grid(availability_slots),
+            "availability_is_set": bool(availability_slots),
+        },
     )

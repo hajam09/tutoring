@@ -1,10 +1,13 @@
 from django import forms
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from accounts.forms import ProfilePictureField
 
 from .models import (
+    AvailabilityPeriod,
+    AvailabilitySlot,
     Education,
     Subject,
     TeachingFeature,
@@ -12,6 +15,76 @@ from .models import (
     TutorQualification,
     SubjectOffered,
 )
+
+
+def availability_slot_field_name(day, period):
+    return f"slot_{day}_{period}"
+
+
+class AvailabilityGridForm(forms.Form):
+    def __init__(self, *args, slots=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        selected_slots = {(slot.day, slot.period) for slot in slots}
+        for day, day_label in AvailabilitySlot.Day.choices:
+            for period in AvailabilityPeriod:
+                field_name = availability_slot_field_name(day, period.value)
+                self.fields[field_name] = forms.BooleanField(
+                    required=False,
+                    label=f"{day_label} {period.label}",
+                )
+                self.fields[field_name].widget.attrs.update(
+                    {
+                        "class": "form-check-input",
+                        "aria-label": f"{day_label}, {period.label}",
+                    }
+                )
+                if not self.is_bound:
+                    self.initial[field_name] = (day, period.value) in selected_slots
+
+    def clean(self):
+        cleaned_data = super().clean()
+        valid_slot_fields = set(self.fields)
+        submitted_slot_fields = {
+            key for key in self.data if key.startswith("slot_")
+        }
+        if submitted_slot_fields - valid_slot_fields:
+            raise forms.ValidationError("Choose only valid days and periods.")
+        if "day" in self.data or "period" in self.data:
+            raise forms.ValidationError("Choose only valid days and periods.")
+
+        getlist = getattr(self.data, "getlist", None)
+        for field_name in submitted_slot_fields & valid_slot_fields:
+            values = (
+                getlist(field_name)
+                if getlist is not None
+                else [self.data[field_name]]
+            )
+            if len(values) > 1 or any(
+                str(value).lower() not in {"on", "true", "1"}
+                for value in values
+            ):
+                raise forms.ValidationError("Choose only valid days and periods.")
+        return cleaned_data
+
+    def save(self, tutor):
+        if not self.is_valid():
+            raise ValueError("The availability form must be valid before saving.")
+        slots = [
+            AvailabilitySlot(
+                tutor=tutor,
+                day=day,
+                period=period.value,
+            )
+            for day, _ in AvailabilitySlot.Day.choices
+            for period in AvailabilityPeriod
+            if self.cleaned_data[
+                availability_slot_field_name(day, period.value)
+            ]
+        ]
+        with transaction.atomic():
+            AvailabilitySlot.objects.filter(tutor=tutor).delete()
+            AvailabilitySlot.objects.bulk_create(slots)
+        return slots
 
 
 class EducationForm(forms.ModelForm):

@@ -283,3 +283,60 @@ class SubjectOffered(BaseModel):
 
     def __str__(self):
         return f"{self.subject} ({self.get_level_display()})"
+
+
+class AvailabilityPeriod(models.TextChoices):
+    MORNING = "morning", _("Morning")
+    AFTERNOON = "afternoon", _("Afternoon")
+    EVENING = "evening", _("Evening")
+
+
+AVAILABILITY_PERIOD_TIME_RANGES = {
+    AvailabilityPeriod.MORNING: "06:00-12:00",
+    AvailabilityPeriod.AFTERNOON: "12:00-17:00",
+    AvailabilityPeriod.EVENING: "17:00-21:00",
+}
+AVAILABILITY_PERIOD_HELP_TEXT = "All times are UK local time: " + "; ".join(
+    f"{period.label.lower()} {AVAILABILITY_PERIOD_TIME_RANGES[period]}"
+    for period in AvailabilityPeriod
+)
+
+
+class AvailabilitySlot(BaseModel):
+    class Day(models.IntegerChoices):
+        MONDAY = 0, _("Monday")
+        TUESDAY = 1, _("Tuesday")
+        WEDNESDAY = 2, _("Wednesday")
+        THURSDAY = 3, _("Thursday")
+        FRIDAY = 4, _("Friday")
+        SATURDAY = 5, _("Saturday")
+        SUNDAY = 6, _("Sunday")
+
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="availability_slots",
+    )
+    day = models.IntegerField(choices=Day.choices)
+    period = models.CharField(
+        max_length=9,
+        choices=AvailabilityPeriod.choices,
+        help_text=AVAILABILITY_PERIOD_HELP_TEXT,
+    )
+
+    class Meta:
+        ordering = ("day", "period")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tutor", "day", "period"),
+                name="unique_tutor_availability_slot",
+            ),
+            models.CheckConstraint(
+                condition=Q(day__gte=0) & Q(day__lte=6),
+                name="availability_day_between_0_and_6",
+            ),
+            models.CheckConstraint(
+                condition=Q(period__in=[period.value for period in AvailabilityPeriod]),
+                name="availability_period_is_valid",
+            ),
+        ]

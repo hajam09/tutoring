@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Edit weekly availability | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Edit weekly availability</h1>
+    <p>{{ availability_help_text }}</p>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        {% with editable=True %}
+            {% include "tutors/_availability_grid.html" %}
+        {% endwith %}
+        <div class="d-flex gap-2 mt-3">
+            <button class="btn btn-primary" type="submit">Save availability</button>
+            <a class="btn btn-outline-secondary" href="{% url 'tutors:edit_profile' %}">Cancel</a>
+        </div>
+    </form>
+{% endblock %}

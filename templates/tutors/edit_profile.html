@@ -99,6 +99,16 @@
                 {% else %}
                     <p>No subjects or prices added.</p>
                 {% endif %}
+                <h4>Weekly availability</h4>
+                {% if availability_is_set %}
+                    {% include "tutors/_availability_grid.html" %}
+                {% else %}
+                    <p>Availability not set</p>
+                {% endif %}
+                <a class="btn btn-sm btn-outline-secondary"
+                   href="{% url 'tutors:edit_availability' %}">
+                    Edit availability
+                </a>
                 {% if profile.is_published %}
                     <a href="{% url 'tutors:public_profile' profile.public_id %}">
                         View public profile

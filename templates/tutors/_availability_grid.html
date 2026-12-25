@@ -1,0 +1,31 @@
+<div class="table-responsive">
+    <table class="table table-sm table-bordered text-center align-middle w-100">
+        <caption class="visually-hidden">Weekly availability, shown by day and period</caption>
+        <thead>
+            <tr>
+                <th scope="col">Day</th>
+                {% for cell in availability_grid.0.cells %}
+                    <th scope="col">{{ cell.period_label }}</th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in availability_grid %}
+                <tr>
+                    <th scope="row" class="text-start">{{ row.day_label }}</th>
+                    {% for cell in row.cells %}
+                        <td class="small">
+                            {% if editable %}
+                                {{ cell.field }}
+                            {% else %}
+                                <span aria-label="{{ row.day_label }}, {{ cell.period_label }}: {% if cell.is_available %}Available{% else %}Not available{% endif %}">
+                                    {% if cell.is_available %}Available{% else %}Not available{% endif %}
+                                </span>
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

@@ -1211,6 +1211,7 @@ URL_ACCESS_TABLE = {
     "tutors:qualification_edit": User.Role.TUTOR,
     "tutors:qualification_delete": User.Role.TUTOR,
     "tutors:qualification_certificate": "qualification_staff",
+    "tutors:edit_availability": User.Role.TUTOR,
     "tutors:subject_offer_add": User.Role.TUTOR,
     "tutors:subject_offer_edit": User.Role.TUTOR,
     "tutors:subject_offer_delete": User.Role.TUTOR,
@@ -1340,8 +1341,6 @@ class TableDrivenPermissionsTests(TestCase):
             },
             "tutors:subject_offer_edit": {"offer_id": self.subject_offer.pk},
             "tutors:subject_offer_delete": {"offer_id": self.subject_offer.pk},
-            "tutors:subject_offer_edit": {"offer_id": self.subject_offer.pk},
-            "tutors:subject_offer_delete": {"offer_id": self.subject_offer.pk},
             "accounts:set_child_password": {
                 "uidb64": "invalid",
                 "token": "invalid-token",
@@ -1446,7 +1445,6 @@ class TableDrivenPermissionsTests(TestCase):
                         in {
                             "tutors:education_delete",
                             "tutors:qualification_delete",
-                            "tutors:subject_offer_delete",
                             "tutors:subject_offer_delete",
                         }
                         and user_kind == "tutor"

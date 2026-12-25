@@ -6,6 +6,11 @@ app_name = "tutors"
 
 urlpatterns = [
     path("profile/edit/", views.edit_profile, name="edit_profile"),
+    path(
+        "profile/availability/edit/",
+        views.edit_availability,
+        name="edit_availability",
+    ),
     path("profile/education/add/", views.education_add, name="education_add"),
     path(
         "profile/education/<int:education_id>/edit/",

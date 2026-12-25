@@ -8,20 +8,25 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
 from .forms import (
+    AvailabilityGridForm,
     EducationForm,
     SubjectOfferedForm,
     TutorProfileForm,
     TutorQualificationForm,
+    availability_slot_field_name,
 )
 from .models import (
     MAX_CERTIFICATE_SIZE,
+    AvailabilityPeriod,
+    AvailabilitySlot,
     Education,
     Subject,
     SubjectOffered,
@@ -987,3 +992,212 @@ class SubjectOfferTests(TestCase):
         self.assertRedirects(response, profile_url)
         self.profile.refresh_from_db()
         self.assertFalse(self.profile.is_published)
+
+
+class AvailabilityTests(TestCase):
+    def setUp(self):
+        self.tutor = User.objects.create_user(
+            email="availability.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.client.force_login(self.tutor)
+
+    def slot_post_data(self, slots):
+        return {
+            availability_slot_field_name(day, period): "on"
+            for day, period in slots
+        }
+
+    def test_saving_changing_and_clearing_slots(self):
+        edit_url = reverse("tutors:edit_availability")
+        selected = {
+            (AvailabilitySlot.Day.MONDAY, AvailabilityPeriod.MORNING),
+            (AvailabilitySlot.Day.THURSDAY, AvailabilityPeriod.EVENING),
+        }
+        response = self.client.post(edit_url, self.slot_post_data(selected))
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        stored = set(
+            AvailabilitySlot.objects.filter(tutor=self.profile).values_list(
+                "day",
+                "period",
+            )
+        )
+        self.assertEqual(stored, selected)
+
+        updated = {(AvailabilitySlot.Day.TUESDAY, AvailabilityPeriod.AFTERNOON)}
+        response = self.client.post(edit_url, self.slot_post_data(updated))
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        stored = set(
+            AvailabilitySlot.objects.filter(tutor=self.profile).values_list(
+                "day",
+                "period",
+            )
+        )
+        self.assertEqual(stored, updated)
+
+        response = self.client.post(edit_url, {})
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertFalse(AvailabilitySlot.objects.filter(tutor=self.profile).exists())
+
+    def test_grid_has_twenty_one_checkboxes_and_period_help_text(self):
+        response = self.client.get(reverse("tutors:edit_availability"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content.count(b'type="checkbox"'), 21)
+        self.assertContains(response, "morning 06:00-12:00")
+        self.assertContains(response, "afternoon 12:00-17:00")
+        self.assertContains(response, "evening 17:00-21:00")
+        self.assertContains(response, "UK local time")
+
+    def test_invalid_day_period_and_checkbox_values_are_rejected(self):
+        invalid_posts = (
+            {"slot_7_morning": "on"},
+            {"day": "8", "period": "morning"},
+            {"slot_0_morning": "unexpected"},
+        )
+        for data in invalid_posts:
+            with self.subTest(data=data):
+                response = self.client.post(
+                    reverse("tutors:edit_availability"),
+                    data,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context["form"].non_field_errors())
+                self.assertFalse(
+                    AvailabilitySlot.objects.filter(tutor=self.profile).exists()
+                )
+
+        form = AvailabilityGridForm(
+            {"slot_0_morning": "on", "slot_0_morning_extra": "on"}
+        )
+        self.assertFalse(form.is_valid())
+
+    def test_database_rejects_duplicate_and_invalid_slot_values(self):
+        slot = AvailabilitySlot.objects.create(
+            tutor=self.profile,
+            day=AvailabilitySlot.Day.MONDAY,
+            period=AvailabilityPeriod.MORNING,
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AvailabilitySlot.objects.create(
+                    tutor=self.profile,
+                    day=slot.day,
+                    period=slot.period,
+                )
+        for day, period in (
+            (7, AvailabilityPeriod.MORNING),
+            (AvailabilitySlot.Day.MONDAY, "overnight"),
+        ):
+            with self.subTest(day=day, period=period):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        AvailabilitySlot.objects.create(
+                            tutor=self.profile,
+                            day=day,
+                            period=period,
+                        )
+
+    def test_other_roles_are_refused_and_tutor_id_tampering_is_ignored(self):
+        other_tutor = User.objects.create_user(
+            email="another-availability.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        other_slot = AvailabilitySlot.objects.create(
+            tutor=other_tutor.tutor_profile,
+            day=AvailabilitySlot.Day.SUNDAY,
+            period=AvailabilityPeriod.EVENING,
+        )
+        response = self.client.post(
+            reverse("tutors:edit_availability"),
+            {
+                **self.slot_post_data(
+                    {(AvailabilitySlot.Day.MONDAY, AvailabilityPeriod.MORNING)}
+                ),
+                "tutor": other_tutor.pk,
+            },
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertEqual(
+            list(
+                AvailabilitySlot.objects.filter(tutor=other_tutor.tutor_profile)
+                .values_list("day", "period")
+            ),
+            [(other_slot.day, other_slot.period)],
+        )
+        self.assertTrue(
+            AvailabilitySlot.objects.filter(
+                tutor=self.profile,
+                day=AvailabilitySlot.Day.MONDAY,
+                period=AvailabilityPeriod.MORNING,
+            ).exists()
+        )
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}-availability@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            with self.subTest(role=role):
+                self.client.force_login(user)
+                response = self.client.post(
+                    reverse("tutors:edit_availability"),
+                    self.slot_post_data(
+                        {(AvailabilitySlot.Day.FRIDAY, AvailabilityPeriod.AFTERNOON)}
+                    ),
+                )
+                self.assertEqual(response.status_code, 403)
+
+    def test_public_and_preview_grids_show_availability_and_empty_state(self):
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+        public_url = reverse(
+            "tutors:public_profile",
+            args=(self.profile.public_id,),
+        )
+        empty_preview = self.client.get(reverse("tutors:edit_profile"))
+        self.assertContains(empty_preview, "Availability not set")
+        self.client.logout()
+        response = self.client.get(public_url)
+        self.assertContains(response, "Availability not set")
+
+        AvailabilitySlot.objects.create(
+            tutor=self.profile,
+            day=AvailabilitySlot.Day.WEDNESDAY,
+            period=AvailabilityPeriod.EVENING,
+        )
+        response = self.client.get(public_url)
+        self.assertContains(response, "Wednesday, Evening: Available")
+        self.assertContains(response, "Not available")
+        self.assertNotContains(response, 'type="checkbox"')
+
+        self.client.force_login(self.tutor)
+        preview = self.client.get(reverse("tutors:edit_profile"))
+        self.assertContains(preview, "Wednesday, Evening: Available")
+        self.assertContains(preview, "Not available")
+
+    def test_public_grid_loads_slots_with_one_query(self):
+        AvailabilitySlot.objects.create(
+            tutor=self.profile,
+            day=AvailabilitySlot.Day.MONDAY,
+            period=AvailabilityPeriod.MORNING,
+        )
+        public_url = reverse(
+            "tutors:public_profile",
+            args=(self.profile.public_id,),
+        )
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(public_url)
+        self.assertEqual(response.status_code, 200)
+        availability_queries = [
+            query
+            for query in queries
+            if "tutors_availabilityslot" in query["sql"]
+        ]
+        self.assertEqual(len(availability_queries), 1)
