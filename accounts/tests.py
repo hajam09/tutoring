@@ -41,7 +41,12 @@ from .models import (
     ParentProfile,
     StudentProfile,
 )
-from tutors.models import Education, TutorProfile
+from tutors.models import (
+    Education,
+    Subject,
+    TutorProfile,
+    TutorQualification,
+)
 from .services import (
     ActiveParentLinkExists,
     ParentCodeLookupRefused,
@@ -1201,6 +1206,10 @@ URL_ACCESS_TABLE = {
     "tutors:education_add": User.Role.TUTOR,
     "tutors:education_edit": User.Role.TUTOR,
     "tutors:education_delete": User.Role.TUTOR,
+    "tutors:qualification_add": User.Role.TUTOR,
+    "tutors:qualification_edit": User.Role.TUTOR,
+    "tutors:qualification_delete": User.Role.TUTOR,
+    "tutors:qualification_certificate": "qualification_staff",
     "tutors:public_profile": "public",
 }
 
@@ -1280,6 +1289,12 @@ class TableDrivenPermissionsTests(TestCase):
             qualification="Degree",
             start_date=date(2020, 9, 1),
         )
+        self.subject = Subject.objects.create(name="Test Matrix Subject")
+        self.qualification = TutorQualification.objects.create(
+            tutor=self.users["tutor"].tutor_profile,
+            subject=self.subject,
+            level=TutorQualification.Level.GCSE,
+        )
 
     def url_for(self, route_name):
         kwargs = {
@@ -1304,6 +1319,15 @@ class TableDrivenPermissionsTests(TestCase):
             },
             "tutors:education_edit": {"education_id": self.education.pk},
             "tutors:education_delete": {"education_id": self.education.pk},
+            "tutors:qualification_edit": {
+                "qualification_id": self.qualification.pk,
+            },
+            "tutors:qualification_delete": {
+                "qualification_id": self.qualification.pk,
+            },
+            "tutors:qualification_certificate": {
+                "qualification_id": self.qualification.pk,
+            },
             "accounts:set_child_password": {
                 "uidb64": "invalid",
                 "token": "invalid-token",
@@ -1325,6 +1349,8 @@ class TableDrivenPermissionsTests(TestCase):
         if route_name == "accounts:request_parent_link":
             return self.client.post(url, {"code": "INVALID1"})
         if route_name == "tutors:education_delete":
+            return self.client.post(url, {"confirm_delete": "on"})
+        if route_name == "tutors:qualification_delete":
             return self.client.post(url, {"confirm_delete": "on"})
         if route_name in {
             "accounts:decide_parent_link",
@@ -1396,8 +1422,15 @@ class TableDrivenPermissionsTests(TestCase):
                             self.assertEqual(response.status_code, expected_status)
                         else:
                             self.assertEqual(response.status_code, 403)
+                    elif policy == "qualification_staff":
+                        expected_status = 404 if user_kind == "admin" else 403
+                        self.assertEqual(response.status_code, expected_status)
                     elif (
-                        route_name == "tutors:education_delete"
+                        route_name
+                        in {
+                            "tutors:education_delete",
+                            "tutors:qualification_delete",
+                        }
                         and user_kind == "tutor"
                     ):
                         self.assertEqual(response.status_code, 302)

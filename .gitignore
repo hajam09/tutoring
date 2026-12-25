@@ -4,6 +4,7 @@
 .env
 *.db
 media/
+private_media/
 staticfiles/
 venv/
 .venv/

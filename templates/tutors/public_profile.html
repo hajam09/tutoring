@@ -70,5 +70,21 @@
                 </ul>
             </section>
         {% endif %}
+
+        {% if profile.qualifications.all %}
+            <section class="mt-4" aria-labelledby="qualifications-heading">
+                <h2 id="qualifications-heading">Qualifications</h2>
+                <ul>
+                    {% for qualification in profile.qualifications.all %}
+                        <li>
+                            {{ qualification.subject.name }}:
+                            {{ qualification.get_level_display }}{% if qualification.grade %}
+                                ({{ qualification.grade }})
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
     </article>
 {% endblock %}

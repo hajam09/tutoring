@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Delete qualification | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Delete qualification</h1>
+    <p>Delete {{ qualification.get_level_display }} in {{ qualification.subject.name }}?</p>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-danger" type="submit">Confirm delete</button>
+        <a class="btn btn-outline-secondary" href="{% url 'tutors:edit_profile' %}">Cancel</a>
+    </form>
+{% endblock %}

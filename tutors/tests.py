@@ -1,14 +1,27 @@
+import os
 from datetime import date, timedelta
+from io import BytesIO
+from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
-from .forms import EducationForm, TutorProfileForm
-from .models import Education, TeachingFeature, TutorProfile
+from .forms import EducationForm, TutorProfileForm, TutorQualificationForm
+from .models import (
+    MAX_CERTIFICATE_SIZE,
+    Education,
+    Subject,
+    TeachingFeature,
+    TutorProfile,
+    TutorQualification,
+)
 
 User = get_user_model()
 
@@ -441,3 +454,296 @@ class EducationTests(TestCase):
             ).status_code,
             404,
         )
+
+
+class TutorQualificationTests(TestCase):
+    pdf_content = b"%PDF-1.7\nPrivate qualification certificate"
+
+    def setUp(self):
+        self.temporary_directory = TemporaryDirectory()
+        self.private_root = os.path.join(self.temporary_directory.name, "private")
+        self.media_root = os.path.join(self.temporary_directory.name, "media")
+        self.settings_override = override_settings(
+            PRIVATE_MEDIA_ROOT=self.private_root,
+            MEDIA_ROOT=self.media_root,
+        )
+        self.settings_override.enable()
+        self.tutor = User.objects.create_user(
+            email="qualification.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            first_name="Sam",
+            last_name="Teacher",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.subject = Subject.objects.create(name="Qualification Test Subject")
+        self.client.force_login(self.tutor)
+
+    def tearDown(self):
+        self.settings_override.disable()
+        self.temporary_directory.cleanup()
+
+    def uploaded_pdf(self, name="certificate.pdf", content=None):
+        return SimpleUploadedFile(
+            name,
+            content if content is not None else self.pdf_content,
+            content_type="application/pdf",
+        )
+
+    def qualification_data(self, **overrides):
+        data = {
+            "subject": self.subject.pk,
+            "level": TutorQualification.Level.BACHELOR_DEGREE,
+            "grade": "First",
+        }
+        data.update(overrides)
+        return data
+
+    def test_subjects_seeded_and_names_are_unique_ignoring_case(self):
+        self.assertTrue(Subject.objects.filter(name="Mathematics").exists())
+        self.assertTrue(Subject.objects.filter(name="English").exists())
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Subject.objects.create(name="qualification test subject")
+
+    def test_tutor_can_add_edit_and_delete_with_private_certificate_cleanup(self):
+        add_url = reverse("tutors:qualification_add")
+        response = self.client.post(
+            add_url,
+            self.qualification_data(certificate=self.uploaded_pdf()),
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        qualification = TutorQualification.objects.get(tutor=self.profile)
+        old_name = qualification.certificate.name
+        old_path = qualification.certificate.path
+
+        self.assertRegex(
+            old_name,
+            r"^tutor_certificates/[0-9a-f]{32}\.pdf$",
+        )
+        self.assertTrue(os.path.isfile(old_path))
+        with self.assertRaises(ValueError):
+            qualification.certificate.url
+        self.assertNotEqual(
+            os.path.commonpath((old_path, self.media_root)),
+            self.media_root,
+        )
+
+        edit_url = reverse(
+            "tutors:qualification_edit",
+            kwargs={"qualification_id": qualification.pk},
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                edit_url,
+                self.qualification_data(
+                    level=TutorQualification.Level.MASTER_DEGREE,
+                    grade="Distinction",
+                    certificate=self.uploaded_pdf("replacement.pdf"),
+                    tutor=999999,
+                ),
+            )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        qualification.refresh_from_db()
+        self.assertEqual(qualification.tutor, self.profile)
+        self.assertEqual(qualification.level, TutorQualification.Level.MASTER_DEGREE)
+        self.assertEqual(qualification.grade, "Distinction")
+        self.assertFalse(os.path.exists(old_path))
+        new_path = qualification.certificate.path
+        self.assertTrue(os.path.isfile(new_path))
+
+        delete_url = reverse(
+            "tutors:qualification_delete",
+            kwargs={"qualification_id": qualification.pk},
+        )
+        self.assertEqual(self.client.get(delete_url).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(delete_url, {"confirm_delete": "on"})
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        self.assertFalse(
+            TutorQualification.objects.filter(pk=qualification.pk).exists()
+        )
+        self.assertFalse(os.path.exists(new_path))
+
+    def test_certificate_validation_checks_content_and_size(self):
+        cases = (
+            (
+                "wrong type",
+                SimpleUploadedFile("certificate.txt", b"plain text"),
+            ),
+            (
+                "renamed text file",
+                SimpleUploadedFile("certificate.pdf", b"not a PDF"),
+            ),
+            (
+                "oversized",
+                self.uploaded_pdf(
+                    content=b"%PDF-1.7\n" + b"x" * MAX_CERTIFICATE_SIZE,
+                ),
+            ),
+        )
+        for label, uploaded_file in cases:
+            with self.subTest(case=label):
+                response = self.client.post(
+                    reverse("tutors:qualification_add"),
+                    self.qualification_data(certificate=uploaded_file),
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("certificate", response.context["form"].errors)
+        self.assertFalse(
+            TutorQualification.objects.filter(tutor=self.profile).exists()
+        )
+
+    def test_image_certificates_are_detected_from_contents_not_filename(self):
+        for image_format, extension, filename in (
+            ("PNG", "png", "certificate.pdf"),
+            ("JPEG", "jpg", "certificate.txt"),
+        ):
+            output = BytesIO()
+            Image.new("RGB", (2, 2), color="blue").save(
+                output,
+                format=image_format,
+            )
+            response = self.client.post(
+                reverse("tutors:qualification_add"),
+                self.qualification_data(
+                    certificate=SimpleUploadedFile(
+                        filename,
+                        output.getvalue(),
+                    )
+                ),
+            )
+            with self.subTest(format=image_format):
+                self.assertRedirects(response, reverse("tutors:edit_profile"))
+                qualification = TutorQualification.objects.latest("pk")
+                self.assertTrue(
+                    qualification.certificate.name.endswith(f".{extension}")
+                )
+
+    def test_nonowners_are_refused_and_public_pages_hide_certificate(self):
+        response = self.client.post(
+            reverse("tutors:qualification_add"),
+            self.qualification_data(certificate=self.uploaded_pdf()),
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        qualification = TutorQualification.objects.get(tutor=self.profile)
+        other_tutor = User.objects.create_user(
+            email="another.qualification.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        edit_url = reverse(
+            "tutors:qualification_edit",
+            kwargs={"qualification_id": qualification.pk},
+        )
+        delete_url = reverse(
+            "tutors:qualification_delete",
+            kwargs={"qualification_id": qualification.pk},
+        )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        self.assertEqual(self.client.get(delete_url).status_code, 404)
+
+        for role in (User.Role.STUDENT, User.Role.PARENT):
+            user = User.objects.create_user(
+                email=f"{role.lower()}-qualification@example.com",
+                role=role,
+                password="Valid-password-123",
+            )
+            with self.subTest(role=role):
+                self.client.force_login(user)
+                self.assertEqual(
+                    self.client.get(reverse("tutors:qualification_add")).status_code,
+                    403,
+                )
+                self.assertEqual(self.client.get(edit_url).status_code, 403)
+                self.assertEqual(self.client.get(delete_url).status_code, 403)
+
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+        self.client.force_login(self.tutor)
+        response = self.client.get(
+            reverse("tutors:public_profile", args=(self.profile.public_id,))
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.subject.name)
+        self.assertContains(response, "Bachelor")
+        self.assertNotContains(response, "certificate")
+        self.assertNotContains(response, "verified")
+
+        response = self.client.get(reverse("tutors:edit_profile"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.subject.name)
+        self.assertContains(response, "Bachelor")
+        self.assertNotContains(response, "certificate")
+        self.assertNotContains(response, "attached")
+
+    def test_certificate_download_requires_staff_view_permission(self):
+        response = self.client.post(
+            reverse("tutors:qualification_add"),
+            self.qualification_data(
+                certificate=self.uploaded_pdf("client-name.pdf"),
+            ),
+        )
+        self.assertRedirects(response, reverse("tutors:edit_profile"))
+        qualification = TutorQualification.objects.get(tutor=self.profile)
+        download_url = reverse(
+            "tutors:qualification_certificate",
+            kwargs={"qualification_id": qualification.pk},
+        )
+
+        self.client.logout()
+        self.assertEqual(self.client.get(download_url).status_code, 302)
+        self.client.force_login(self.tutor)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        staff_without_permission = User.objects.create_user(
+            email="staff-no-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        self.client.force_login(staff_without_permission)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        staff_with_permission = User.objects.create_user(
+            email="staff-with-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        permission = Permission.objects.get(
+            content_type__app_label="tutors",
+            codename="view_tutorqualification",
+        )
+        nonstaff_with_permission = User.objects.create_user(
+            email="nonstaff-with-permission@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        nonstaff_with_permission.user_permissions.add(permission)
+        self.client.force_login(nonstaff_with_permission)
+        self.assertEqual(self.client.get(download_url).status_code, 403)
+
+        staff_with_permission.user_permissions.add(permission)
+        self.client.force_login(staff_with_permission)
+        response = self.client.get(download_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response["Content-Disposition"])
+        try:
+            self.assertEqual(
+                b"".join(response.streaming_content),
+                self.pdf_content,
+            )
+        finally:
+            response.close()
+
+        admin = User.objects.create_superuser(
+            email="qualification-admin@example.com",
+            password="Valid-password-123",
+        )
+        self.client.force_login(admin)
+        response = self.client.get(download_url)
+        self.assertEqual(response.status_code, 200)
+        response.close()

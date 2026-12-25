@@ -17,5 +17,25 @@ urlpatterns = [
         views.education_delete,
         name="education_delete",
     ),
+    path(
+        "profile/qualifications/add/",
+        views.qualification_add,
+        name="qualification_add",
+    ),
+    path(
+        "profile/qualifications/<int:qualification_id>/edit/",
+        views.qualification_edit,
+        name="qualification_edit",
+    ),
+    path(
+        "profile/qualifications/<int:qualification_id>/delete/",
+        views.qualification_delete,
+        name="qualification_delete",
+    ),
+    path(
+        "staff/qualifications/<int:qualification_id>/certificate/",
+        views.download_qualification_certificate,
+        name="qualification_certificate",
+    ),
     path("<uuid:public_id>/", views.public_profile, name="public_profile"),
 ]

@@ -5,10 +5,16 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from PIL import Image, UnidentifiedImageError
 
 from accounts.models import BaseModel
+from .storage import PrivateCertificateStorage
+
+
+MAX_CERTIFICATE_SIZE = 5 * 1024 * 1024
 
 
 EMAIL_PATTERN = re.compile(
@@ -37,9 +43,78 @@ def validate_public_tutor_text(value):
         )
 
 
+def certificate_extension(uploaded_file):
+    was_closed = getattr(uploaded_file, "closed", False)
+    if was_closed:
+        uploaded_file.open("rb")
+    file_obj = uploaded_file.file if hasattr(uploaded_file, "file") else uploaded_file
+    position = file_obj.tell()
+    try:
+        file_obj.seek(0)
+        signature = file_obj.read(8)
+        if signature.startswith(b"%PDF-"):
+            return "pdf"
+        if signature.startswith(b"\xff\xd8\xff"):
+            expected_format = "JPEG"
+            extension = "jpg"
+        elif signature == b"\x89PNG\r\n\x1a\n":
+            expected_format = "PNG"
+            extension = "png"
+        else:
+            raise ValidationError("Upload a PDF, JPEG or PNG certificate.")
+
+        file_obj.seek(0)
+        try:
+            with Image.open(file_obj) as image:
+                if image.format != expected_format:
+                    raise ValidationError(
+                        "Upload a valid PDF, JPEG or PNG certificate."
+                    )
+                image.verify()
+        except (OSError, UnidentifiedImageError) as error:
+            raise ValidationError(
+                "Upload a valid PDF, JPEG or PNG certificate."
+            ) from error
+        return extension
+    finally:
+        file_obj.seek(position)
+        if was_closed:
+            uploaded_file.close()
+
+
+def validate_certificate_file(uploaded_file):
+    if not uploaded_file:
+        return
+    if uploaded_file.size > MAX_CERTIFICATE_SIZE:
+        raise ValidationError("Certificate must be no larger than 5 MB.")
+    certificate_extension(uploaded_file)
+
+
+def certificate_upload_to(instance, filename):
+    extension = certificate_extension(instance.certificate)
+    return f"tutor_certificates/{uuid.uuid4().hex}.{extension}"
+
+
 class TeachingFeature(models.Model):
     name = models.CharField(max_length=100, unique=True)
     active = models.BooleanField(default=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Subject(models.Model):
+    name = models.CharField(max_length=100)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("name",)
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="unique_subject_name_case_insensitive",
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -119,3 +194,42 @@ class Education(BaseModel):
 
     def __str__(self):
         return f"{self.qualification} - {self.school_name}"
+
+
+class TutorQualification(BaseModel):
+    class Level(models.TextChoices):
+        DOCTORATE = "doctorate", _("Doctorate")
+        MASTER_DEGREE = "master_degree", _("Master's degree")
+        BACHELOR_DEGREE = "bachelor_degree", _("Bachelor's degree")
+        FOUNDATION_DEGREE = "foundation_degree", _("Foundation degree")
+        DIPLOMA = "diploma", _("Diploma")
+        IB = "ib", _("International Baccalaureate")
+        A_LEVEL = "a_level", _("A level")
+        GCSE = "gcse", _("GCSE")
+        OTHER = "other", _("Other")
+
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="qualifications",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.PROTECT,
+        related_name="tutor_qualifications",
+    )
+    level = models.CharField(max_length=20, choices=Level.choices)
+    grade = models.CharField(max_length=16, blank=True, default="")
+    certificate = models.FileField(
+        upload_to=certificate_upload_to,
+        storage=PrivateCertificateStorage(),
+        validators=[validate_certificate_file],
+        blank=True,
+        null=True,
+    )
+
+    class Meta:
+        ordering = ("subject__name", "level", "pk")
+
+    def __str__(self):
+        return f"{self.get_level_display()} in {self.subject}"

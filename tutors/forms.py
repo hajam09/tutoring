@@ -1,9 +1,16 @@
 from django import forms
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.forms import ProfilePictureField
 
-from .models import Education, TeachingFeature, TutorProfile
+from .models import (
+    Education,
+    Subject,
+    TeachingFeature,
+    TutorProfile,
+    TutorQualification,
+)
 
 
 class EducationForm(forms.ModelForm):
@@ -25,6 +32,45 @@ class EducationDeleteForm(forms.Form):
     confirm_delete = forms.BooleanField(
         required=True,
         label="I confirm I want to delete this education entry",
+    )
+
+
+class TutorQualificationForm(forms.ModelForm):
+    clear_certificate = forms.BooleanField(
+        required=False,
+        label="Remove attached certificate",
+    )
+
+    class Meta:
+        model = TutorQualification
+        fields = ("subject", "level", "grade", "certificate")
+        widgets = {"certificate": forms.FileInput}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        subjects = Subject.objects.filter(active=True)
+        if self.instance.pk and self.instance.subject_id:
+            subjects = Subject.objects.filter(
+                Q(active=True) | Q(pk=self.instance.subject_id)
+            )
+        self.fields["subject"].queryset = subjects
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+        self.fields["clear_certificate"].widget.attrs["class"] = "form-check-input"
+
+    def save(self, commit=True):
+        if (
+            self.cleaned_data.get("clear_certificate")
+            and not self.files.get(self.add_prefix("certificate"))
+        ):
+            self.instance.certificate = None
+        return super().save(commit=commit)
+
+
+class TutorQualificationDeleteForm(forms.Form):
+    confirm_delete = forms.BooleanField(
+        required=True,
+        label="I confirm I want to delete this qualification",
     )
 
 
