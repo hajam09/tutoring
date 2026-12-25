@@ -96,6 +96,11 @@ urlpatterns = [
         name="parent_dashboard",
     ),
     path(
+        "dashboard/parent/children/<uuid:profile_uuid>/",
+        views.parent_child_detail,
+        name="parent_child_detail",
+    ),
+    path(
         "parent-link-code/regenerate/confirm/",
         views.confirm_parent_link_code_regeneration,
         name="confirm_parent_link_code_regeneration",

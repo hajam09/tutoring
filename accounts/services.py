@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.db.models import F
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import ParentLink, ParentLinkLookupLimit, ParentProfile, User
@@ -140,9 +141,25 @@ def request_parent_link(student, parent):
 
 def get_approved_children(parent):
     parent_user = getattr(parent, "user", parent)
-    return User.objects.filter(
-        parent_links__parent=parent_user,
-        parent_links__status=ParentLink.Status.APPROVED,
+    if (
+        not parent_user.is_active
+        or not parent_user.is_email_verified
+        or parent_user.role != User.Role.PARENT
+    ):
+        return User.objects.none()
+
+    return (
+        User.objects.filter(
+            parent_links__parent=parent_user,
+            parent_links__status=ParentLink.Status.APPROVED,
+        )
+        .annotate(
+            parent_linked_at=Coalesce(
+                F("parent_links__decided_at"),
+                F("parent_links__requested_at"),
+            )
+        )
+        .select_related("student_profile")
     )
 
 

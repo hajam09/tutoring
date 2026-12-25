@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Parent dashboard | Tutoring{% endblock %}
 
@@ -45,7 +46,26 @@
             <h2 id="children-heading">Your children</h2>
             {% for child in approved_children %}
                 <article class="border rounded p-3 mb-3">
-                    <p class="mb-2">{{ child.get_full_name }}</p>
+                    <a class="d-flex align-items-center gap-3 text-decoration-none"
+                       href="{% url 'accounts:parent_child_detail' child.student_profile.uuid %}">
+                        {% if child.picture %}
+                            <img class="rounded-circle"
+                                 src="{{ child.picture.url }}"
+                                 alt="{{ child.get_full_name }}"
+                                 width="64"
+                                 height="64">
+                        {% else %}
+                            <img class="rounded-circle"
+                                 src="{% static 'images/default-avatar.svg' %}"
+                                 alt="Default profile picture"
+                                 width="64"
+                                 height="64">
+                        {% endif %}
+                        <span>
+                            <span class="d-block fw-semibold">{{ child.get_full_name }}</span>
+                            <span>{{ child.student_profile.is_minor|yesno:"Minor,Adult" }}</span>
+                        </span>
+                    </a>
                     <form method="post"
                           action="{% url 'accounts:resend_child_setup_email' child.pk %}">
                         {% csrf_token %}
@@ -55,6 +75,14 @@
                     </form>
                 </article>
             {% endfor %}
+        </section>
+    {% elif parent_link_code %}
+        <section class="mt-4" aria-labelledby="no-children-heading">
+            <h2 id="no-children-heading">No children linked yet</h2>
+            <p>
+                Share your link code with a student to link accounts, or add a
+                child under 13 from your dashboard.
+            </p>
         </section>
     {% endif %}
     {% if user.is_email_verified %}

@@ -218,7 +218,7 @@ class ParentDashboardView(RoleRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        if self.request.user.is_email_verified:
+        if self.request.user.is_active and self.request.user.is_email_verified:
             context["parent_link_code"] = format_parent_link_code(
                 self.request.user.parent_profile.link_code
             )
@@ -230,8 +230,24 @@ class ParentDashboardView(RoleRequiredMixin, TemplateView):
                 .select_related("student")
                 .order_by("requested_at")
             )
-            context["approved_children"] = get_approved_children(self.request.user)
+            context["approved_children"] = get_approved_children(
+                self.request.user
+            ).order_by("first_name", "last_name", "pk")
         return context
+
+
+@role_required(User.Role.PARENT)
+@verified_email_required
+def parent_child_detail(request, profile_uuid):
+    child = get_object_or_404(
+        get_approved_children(request.user),
+        student_profile__uuid=profile_uuid,
+    )
+    return render(
+        request,
+        "accounts/parent_child_detail.html",
+        {"child": child},
+    )
 
 
 @role_required(User.Role.PARENT)

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ child.get_full_name }} | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>{{ child.get_full_name }}</h1>
+    {% if child.picture %}
+        <img class="rounded-circle mb-3"
+             src="{{ child.picture.url }}"
+             alt="{{ child.get_full_name }}"
+             width="128"
+             height="128">
+    {% else %}
+        <img class="rounded-circle mb-3"
+             src="{% static 'images/default-avatar.svg' %}"
+             alt="Default profile picture"
+             width="128"
+             height="128">
+    {% endif %}
+    <dl class="row">
+        <dt class="col-sm-3">Name</dt>
+        <dd class="col-sm-9">{{ child.get_full_name }}</dd>
+        <dt class="col-sm-3">Email</dt>
+        <dd class="col-sm-9">{{ child.email }}</dd>
+        <dt class="col-sm-3">Date of birth</dt>
+        <dd class="col-sm-9">
+            {% if child.student_profile.date_of_birth %}
+                {{ child.student_profile.date_of_birth|date:"j F Y" }}
+            {% else %}
+                Not provided
+            {% endif %}
+        </dd>
+        <dt class="col-sm-3">Age</dt>
+        <dd class="col-sm-9">
+            {% if child.student_profile.age != None %}
+                {{ child.student_profile.age }}
+            {% else %}
+                Unknown
+            {% endif %}
+        </dd>
+        <dt class="col-sm-3">Link date</dt>
+        <dd class="col-sm-9">{{ child.parent_linked_at|date:"j F Y" }}</dd>
+    </dl>
+
+    <section class="mt-4" aria-labelledby="schedule-heading">
+        <h2 id="schedule-heading">Schedule</h2>
+        <p>Coming later.</p>
+    </section>
+    <section class="mt-4" aria-labelledby="lessons-heading">
+        <h2 id="lessons-heading">Lessons</h2>
+        <p>Coming later.</p>
+    </section>
+    <section class="mt-4" aria-labelledby="payments-heading">
+        <h2 id="payments-heading">Payments</h2>
+        <p>Coming later.</p>
+    </section>
+{% endblock %}

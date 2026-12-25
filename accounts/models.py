@@ -1,6 +1,7 @@
 from datetime import date
 from pathlib import Path
 import secrets
+import uuid
 from uuid import uuid4
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
@@ -120,6 +121,7 @@ class StudentProfile(BaseModel):
         related_name="student_profile",
     )
     date_of_birth = models.DateField(null=True, blank=True)
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
     @property
     def age(self):

@@ -10,9 +10,10 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.http import Http404, HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import get_resolver, reverse
 from django.urls.resolvers import URLPattern, URLResolver
 from django.utils import timezone
@@ -1182,6 +1183,7 @@ URL_ACCESS_TABLE = {
     "accounts:tutor_dashboard": User.Role.TUTOR,
     "accounts:student_dashboard": User.Role.STUDENT,
     "accounts:parent_dashboard": User.Role.PARENT,
+    "accounts:parent_child_detail": "verified_parent",
     "accounts:confirm_parent_link_code_regeneration": "verified_parent",
     "accounts:regenerate_parent_link_code": "verified_parent",
     "accounts:request_parent_link": "student_action",
@@ -1258,6 +1260,12 @@ class TableDrivenPermissionsTests(TestCase):
         for user_name in ("tutor", "student", "parent"):
             self.users[user_name].email_verified_at = timezone.now()
             self.users[user_name].save(update_fields=["email_verified_at"])
+        ParentLink.objects.create(
+            student=self.users["student"],
+            parent=self.users["parent"],
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+        )
 
     def url_for(self, route_name):
         kwargs = {
@@ -1273,6 +1281,9 @@ class TableDrivenPermissionsTests(TestCase):
             "accounts:cancel_parent_link": {"link_id": 999999},
             "accounts:student_end_parent_link": {"link_id": 999999},
             "accounts:parent_end_parent_link": {"link_id": 999999},
+            "accounts:parent_child_detail": {
+                "profile_uuid": self.users["student"].student_profile.uuid,
+            },
             "accounts:set_child_password": {
                 "uidb64": "invalid",
                 "token": "invalid-token",
@@ -2004,3 +2015,193 @@ class ParentChildAccountTests(TestCase):
         )
         self.client.force_login(other_parent)
         self.assertEqual(self.client.post(resend_url).status_code, 404)
+
+
+class ParentDashboardChildrenTests(TestCase):
+    def setUp(self):
+        self.parent = User.objects.create_user(
+            email="parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.client.force_login(self.parent)
+
+    def create_child(
+        self,
+        local_part,
+        date_of_birth,
+        parent=None,
+        status=ParentLink.Status.APPROVED,
+        linked_at=None,
+        picture=None,
+    ):
+        child = User.objects.create_user(
+            email=f"{local_part}@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name=local_part.title(),
+            last_name="Child",
+        )
+        profile = child.student_profile
+        profile.date_of_birth = date_of_birth
+        profile.save(update_fields=("date_of_birth",))
+        if picture:
+            child.picture = picture
+            child.save(update_fields=("picture",))
+        link = ParentLink.objects.create(
+            student=child,
+            parent=parent or self.parent,
+            status=status,
+            decided_at=linked_at or (
+                timezone.now()
+                if status == ParentLink.Status.APPROVED
+                else None
+            ),
+        )
+        return child, link
+
+    def child_url(self, child):
+        return reverse(
+            "accounts:parent_child_detail",
+            args=(child.student_profile.uuid,),
+        )
+
+    def test_dashboard_empty_state_and_code_when_parent_has_no_children(self):
+        response = self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No children linked yet")
+        self.assertContains(
+            response,
+            format_parent_link_code(self.parent.parent_profile.link_code),
+        )
+        self.assertContains(response, "Share your link code")
+        self.assertContains(response, "Register a child under 13")
+
+    def test_dashboard_lists_one_and_several_children_with_pictures_and_age(self):
+        minor, _ = self.create_child(
+            "minor",
+            date(2012, 1, 1),
+            picture="profile_pictures/minor.jpg",
+        )
+        response = self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertContains(response, minor.get_full_name())
+        self.assertContains(response, "Minor")
+        self.assertContains(response, minor.picture.url)
+        self.assertContains(response, str(minor.student_profile.uuid))
+
+        adult, _ = self.create_child("adult", date(1990, 1, 1))
+        another_minor, _ = self.create_child("another", date(2013, 5, 1))
+        response = self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertContains(response, adult.get_full_name())
+        self.assertContains(response, another_minor.get_full_name())
+        self.assertContains(response, "Adult")
+        self.assertContains(response, "images/default-avatar.svg")
+        self.assertNotContains(response, "No children linked yet")
+
+    def test_child_page_is_read_only_and_shows_account_and_link_details(self):
+        linked_at = timezone.make_aware(datetime(2024, 5, 6, 12, 0))
+        child, _ = self.create_child(
+            "casey",
+            date(2000, 1, 1),
+            linked_at=linked_at,
+        )
+
+        with patch(
+            "accounts.models.timezone.localdate",
+            return_value=date(2026, 12, 25),
+        ):
+            response = self.client.get(self.child_url(child))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, child.get_full_name())
+        self.assertContains(response, child.email)
+        self.assertContains(response, "1 January 2000")
+        self.assertContains(response, "26")
+        self.assertContains(response, "6 May 2024")
+        self.assertContains(response, "Schedule")
+        self.assertContains(response, "Lessons")
+        self.assertContains(response, "Payments")
+        self.assertNotContains(response, "Edit child")
+
+    def test_child_page_returns_404_for_other_parent_and_nonapproved_statuses(self):
+        other_parent = User.objects.create_user(
+            email="other-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        other_child, _ = self.create_child(
+            "other",
+            date(2012, 1, 1),
+            parent=other_parent,
+        )
+        self.assertEqual(self.client.get(self.child_url(other_child)).status_code, 404)
+
+        for index, status in enumerate(
+            (
+                ParentLink.Status.PENDING,
+                ParentLink.Status.REJECTED,
+                ParentLink.Status.CANCELLED,
+                ParentLink.Status.ENDED,
+            )
+        ):
+            with self.subTest(status=status):
+                child, _ = self.create_child(
+                    f"status-{index}",
+                    date(2012, 1, 1),
+                    status=status,
+                )
+                self.assertEqual(self.client.get(self.child_url(child)).status_code, 404)
+
+    def test_ending_link_while_parent_is_logged_in_revokes_child_page(self):
+        child, link = self.create_child("ending", date(2012, 1, 1))
+        self.assertEqual(self.client.get(self.child_url(child)).status_code, 200)
+
+        link.status = ParentLink.Status.ENDED
+        link.ended_at = timezone.now()
+        link.save(update_fields=("status", "ended_at", "updated_at"))
+        self.assertEqual(self.client.get(self.child_url(child)).status_code, 404)
+
+    def test_students_tutors_unverified_and_inactive_parents_are_refused(self):
+        child, _ = self.create_child("owned", date(2012, 1, 1))
+        url = self.child_url(child)
+        for role in (User.Role.STUDENT, User.Role.TUTOR):
+            user = User.objects.create_user(
+                email=f"{role.lower()}@example.com",
+                role=role,
+                password="Valid-password-123",
+                email_verified_at=timezone.now(),
+            )
+            with self.subTest(role=role):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+        unverified_parent = User.objects.create_user(
+            email="unverified@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+        self.client.force_login(unverified_parent)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+        self.parent.is_active = False
+        self.parent.save(update_fields=("is_active",))
+        self.client.force_login(self.parent)
+        self.assertNotEqual(self.client.get(url).status_code, 200)
+
+    def test_dashboard_query_count_does_not_grow_with_child_count(self):
+        self.create_child("first", date(2012, 1, 1))
+        with CaptureQueriesContext(connection) as one_child_queries:
+            self.client.get(reverse("accounts:parent_dashboard"))
+
+        for index in range(5):
+            self.create_child(f"extra-{index}", date(2012, 1, 1))
+
+        with CaptureQueriesContext(connection) as many_children_queries:
+            self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertEqual(len(one_child_queries), len(many_children_queries))
