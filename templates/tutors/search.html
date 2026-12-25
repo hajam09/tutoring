@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Find tutors | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Find a tutor</h1>
+    <form method="get" class="border rounded p-3 mb-4">
+        <div class="row g-3">
+            {% for field in form %}
+                {% if field.name == "badges" %}
+                    <fieldset class="col-12">
+                        <legend class="col-form-label pt-0">{{ field.label }}</legend>
+                        {% for checkbox in field %}
+                            <div class="form-check">
+                                {{ checkbox.tag }}
+                                <label class="form-check-label" for="{{ checkbox.id_for_label }}">
+                                    {{ checkbox.choice_label }}
+                                </label>
+                            </div>
+                        {% empty %}
+                            <p>No badges are available.</p>
+                        {% endfor %}
+                        {% for error in field.errors %}
+                            <div class="text-danger">{{ error }}</div>
+                        {% endfor %}
+                    </fieldset>
+                {% else %}
+                    <div class="col-12 col-sm-6 col-lg-4">
+                        <label class="form-label" for="{{ field.id_for_label }}">
+                            {{ field.label }}
+                        </label>
+                        {{ field }}
+                        {% for error in field.errors %}
+                            <div class="text-danger">{{ error }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endfor %}
+            {% for error in form.non_field_errors %}
+                <div class="col-12 text-danger">{{ error }}</div>
+            {% endfor %}
+            <div class="col-12 d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">Search</button>
+                <a class="btn btn-outline-secondary" href="{% url 'tutors:search' %}">
+                    Clear filters
+                </a>
+            </div>
+        </div>
+    </form>
+
+    {% if page_obj %}
+        <p>{{ page_obj.paginator.count }} tutor{{ page_obj.paginator.count|pluralize }} found</p>
+        {% if page_obj.object_list %}
+            <div class="row row-cols-1 row-cols-md-2 g-3">
+                {% for tutor in page_obj.object_list %}
+                    <div class="col">
+                        <article class="card h-100">
+                            <div class="card-body">
+                                <div class="d-flex gap-3 align-items-start">
+                                    {% if tutor.user.picture %}
+                                        <img class="rounded-circle flex-shrink-0"
+                                             src="{{ tutor.user.picture.url }}"
+                                             alt="{{ tutor.user.first_name }}'s profile picture"
+                                             width="80"
+                                             height="80">
+                                    {% else %}
+                                        <img class="rounded-circle flex-shrink-0"
+                                             src="{% static 'images/default-avatar.svg' %}"
+                                             alt="Default profile picture"
+                                             width="80"
+                                             height="80">
+                                    {% endif %}
+                                    <div>
+                                        <h2 class="h4">
+                                            {{ tutor.user.first_name }}{% if tutor.user.last_name %}
+                                                {{ tutor.user.last_name|slice:":1" }}.
+                                            {% endif %}
+                                        </h2>
+                                        <p>{{ tutor.summary }}</p>
+                                    </div>
+                                </div>
+                                <div class="mt-2">
+                                    {% if tutor.teaches_in_person %}
+                                        <p>In person in {{ tutor.town }}</p>
+                                    {% endif %}
+                                    {% if tutor.teaches_online %}
+                                        <p>Online lessons</p>
+                                    {% endif %}
+                                    <p class="fw-semibold">
+                                        From £{{ tutor.matching_price|floatformat:2 }} per hour
+                                    </p>
+                                    {% if tutor.public_badges %}
+                                        <h3 class="h6">Badges</h3>
+                                        <ul>
+                                            {% for badge in tutor.public_badges %}
+                                                <li>{{ badge.label }}</li>
+                                            {% endfor %}
+                                        </ul>
+                                    {% endif %}
+                                </div>
+                                <a class="btn btn-outline-primary"
+                                   href="{% url 'tutors:public_profile' tutor.public_id %}">
+                                    View profile
+                                </a>
+                            </div>
+                        </article>
+                    </div>
+                {% endfor %}
+            </div>
+            {% if page_obj.has_other_pages %}
+                <nav aria-label="Tutor search result pages" class="mt-4">
+                    <ul class="pagination">
+                        {% if page_obj.has_previous %}
+                            <li class="page-item">
+                                <a class="page-link"
+                                   href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">
+                                    Previous
+                                </a>
+                            </li>
+                        {% endif %}
+                        <li class="page-item active" aria-current="page">
+                            <span class="page-link">
+                                Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                            </span>
+                        </li>
+                        {% if page_obj.has_next %}
+                            <li class="page-item">
+                                <a class="page-link"
+                                   href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page_obj.next_page_number }}">
+                                    Next
+                                </a>
+                            </li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
+        {% else %}
+            <div class="alert alert-info" role="status">
+                No tutors match these filters. Try changing your search.
+            </div>
+        {% endif %}
+    {% elif form.errors %}
+        <p class="text-danger">Correct the search filters to see results.</p>
+    {% endif %}
+{% endblock %}

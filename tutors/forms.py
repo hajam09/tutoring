@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 from django.db import transaction
 from django.db.models import Q
@@ -16,6 +18,7 @@ from .models import (
     TutorQualification,
     TutorBadge,
     SubjectOffered,
+    TeachingLevel,
 )
 
 
@@ -259,6 +262,95 @@ class TutorBadgeReviewForm(forms.Form):
         expires_on = cleaned_data.get("expires_on")
         if expires_on and expires_on <= timezone.localdate():
             self.add_error("expires_on", "The recheck date must be in the future.")
+        return cleaned_data
+
+
+class TutorSearchForm(forms.Form):
+    subject = forms.ModelChoiceField(
+        queryset=Subject.objects.filter(active=True),
+        required=False,
+        empty_label="Any subject",
+    )
+    level = forms.ChoiceField(
+        required=False,
+        choices=(("", "Any level"), *TeachingLevel.choices),
+    )
+    minimum_price = forms.DecimalField(
+        required=False,
+        min_value=Decimal("1.00"),
+        max_value=Decimal("500.00"),
+        max_digits=5,
+        decimal_places=2,
+        label="Minimum price per hour",
+    )
+    maximum_price = forms.DecimalField(
+        required=False,
+        min_value=Decimal("1.00"),
+        max_value=Decimal("500.00"),
+        max_digits=5,
+        decimal_places=2,
+        label="Maximum price per hour",
+    )
+    day = forms.TypedChoiceField(
+        required=False,
+        coerce=int,
+        empty_value=None,
+        choices=(("", "Any day"), *AvailabilitySlot.Day.choices),
+    )
+    period = forms.ChoiceField(
+        required=False,
+        choices=(("", "Any period"), *AvailabilityPeriod.choices),
+    )
+    badges = forms.ModelMultipleChoiceField(
+        queryset=BadgeType.objects.filter(active=True),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label="Badges",
+    )
+    mode = forms.ChoiceField(
+        required=False,
+        choices=(
+            ("", "Any teaching mode"),
+            ("online", "Online"),
+            ("in_person", "In person"),
+        ),
+    )
+    town = forms.CharField(
+        required=False,
+        max_length=128,
+        label="Town (in-person tutors)",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name == "badges":
+                field.widget.attrs["class"] = "form-check-input"
+            else:
+                field.widget.attrs["class"] = "form-select" if name in {
+                    "subject",
+                    "level",
+                    "day",
+                    "period",
+                    "mode",
+                } else "form-control"
+
+    def clean_town(self):
+        return self.cleaned_data["town"].strip()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        minimum_price = cleaned_data.get("minimum_price")
+        maximum_price = cleaned_data.get("maximum_price")
+        if (
+            minimum_price is not None
+            and maximum_price is not None
+            and minimum_price > maximum_price
+        ):
+            self.add_error(
+                "maximum_price",
+                "Maximum price must be at least the minimum price.",
+            )
         return cleaned_data
 
 

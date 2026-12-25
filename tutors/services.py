@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from .models import TutorBadge, TutorProfile
@@ -28,41 +28,77 @@ PUBLIC_BADGE_COPY = {
 }
 
 
+IDENTITY_REQUIRED_BADGE_CODES = {"ENHANCED_DBS"}
+
+
+def valid_badges_queryset(code=None):
+    queryset = TutorBadge.objects.filter(
+        badge_type__active=True,
+        status=TutorBadge.Status.APPROVED,
+    ).filter(
+        Q(expires_on__isnull=True)
+        | Q(expires_on__gte=timezone.localdate()),
+    )
+    if code is not None:
+        queryset = queryset.filter(badge_type__code=code)
+    return queryset
+
+
+def filter_tutors_by_valid_badge(queryset, code):
+    matches = valid_badges_queryset(code).filter(tutor_id=OuterRef("pk"))
+    queryset = queryset.filter(Exists(matches))
+    if code in IDENTITY_REQUIRED_BADGE_CODES:
+        identity = valid_badges_queryset("IDENTITY").filter(
+            tutor_id=OuterRef("pk"),
+        )
+        queryset = queryset.filter(Exists(identity))
+    return queryset
+
+
+def annotate_valid_identity(queryset):
+    identity = valid_badges_queryset("IDENTITY").filter(
+        tutor_id=OuterRef("pk"),
+    )
+    return queryset.annotate(has_valid_identity=Exists(identity))
+
+
+def displayable_valid_badges(badges, has_identity=None):
+    badges = list(badges)
+    if has_identity is None:
+        has_identity = any(
+            badge.badge_type.code == "IDENTITY"
+            for badge in badges
+        )
+    if has_identity:
+        return badges
+    return [
+        badge for badge in badges
+        if badge.badge_type.code not in IDENTITY_REQUIRED_BADGE_CODES
+    ]
+
+
 def get_valid_badges(tutor):
     if isinstance(tutor, TutorProfile):
-        tutor_filter = {"tutor": tutor}
+        queryset = valid_badges_queryset().filter(tutor=tutor)
     elif getattr(tutor, "pk", None) is not None:
-        tutor_filter = {"tutor__user_id": tutor.pk}
+        queryset = valid_badges_queryset().filter(tutor__user_id=tutor.pk)
     else:
         return []
     badges = list(
-        TutorBadge.objects.filter(
-            badge_type__active=True,
-            status=TutorBadge.Status.APPROVED,
-            **tutor_filter,
-        )
-        .filter(
-            Q(expires_on__isnull=True)
-            | Q(expires_on__gte=timezone.localdate()),
-        )
+        queryset
         .select_related("badge_type")
         .order_by("badge_type__name", "pk")
     )
-    has_identity = any(
-        badge.badge_type.code == "IDENTITY"
-        for badge in badges
-    )
-    if not has_identity:
-        badges = [
-            badge for badge in badges
-            if badge.badge_type.code != "ENHANCED_DBS"
-        ]
-    return badges
+    return displayable_valid_badges(badges)
 
 
 def get_public_badges(tutor):
+    return public_badge_items(get_valid_badges(tutor))
+
+
+def public_badge_items(badges, has_identity=None):
     public_badges = []
-    for badge in get_valid_badges(tutor):
+    for badge in displayable_valid_badges(badges, has_identity):
         copy = PUBLIC_BADGE_COPY.get(badge.badge_type.code)
         if copy is None:
             continue

@@ -5,6 +5,7 @@ from . import views
 app_name = "tutors"
 
 urlpatterns = [
+    path("", views.search_tutors, name="search"),
     path("profile/edit/", views.edit_profile, name="edit_profile"),
     path(
         "profile/availability/edit/",

@@ -1595,6 +1595,370 @@ class PublicTutorBadgeTests(TestCase):
         self.assertEqual(badge_query_count(multiple_badge_queries), 1)
 
 
+class TutorSearchTests(TestCase):
+    def setUp(self):
+        self.math = Subject.objects.get(name="Mathematics")
+        self.english = Subject.objects.get(name="English")
+        self.identity = BadgeType.objects.get(code="IDENTITY")
+        self.trusted = BadgeType.objects.get(code="TRUSTED_BY_SCHOOL")
+
+    def create_tutor(
+        self,
+        name,
+        offers,
+        *,
+        town="",
+        online=False,
+        in_person=False,
+        published=True,
+        verified=True,
+        active=True,
+    ):
+        email_slug = name.lower().replace(" ", "-")
+        user = User.objects.create_user(
+            email=f"{email_slug}@search.example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            first_name=name.split()[0],
+            last_name="Teacher",
+            email_verified_at=timezone.now() if verified else None,
+            is_active=active,
+        )
+        profile = user.tutor_profile
+        profile.summary = f"{name} teaches."
+        profile.teaches_online = online
+        profile.teaches_in_person = in_person
+        profile.town = town
+        profile.is_published = published
+        profile.save()
+        for subject, level, price in offers:
+            SubjectOffered.objects.create(
+                tutor=profile,
+                subject=subject,
+                level=level,
+                price_per_hour=price,
+            )
+        return profile
+
+    def add_badge(self, profile, badge_type=None, **overrides):
+        defaults = {
+            "status": TutorBadge.Status.APPROVED,
+            "reviewed_at": timezone.now(),
+        }
+        defaults.update(overrides)
+        return TutorBadge.objects.create(
+            tutor=profile,
+            badge_type=badge_type or self.identity,
+            **defaults,
+        )
+
+    def search(self, **params):
+        return self.client.get(reverse("tutors:search"), params)
+
+    def profile_ids(self, response):
+        return {profile.pk for profile in response.context["page_obj"].object_list}
+
+    def test_subject_level_and_price_match_the_same_offer_row(self):
+        tutor = self.create_tutor(
+            "Same Row",
+            (
+                (self.math, TeachingLevel.A_LEVEL, "20.00"),
+                (self.math, TeachingLevel.GCSE, "30.00"),
+                (self.english, TeachingLevel.GCSE, "20.00"),
+            ),
+            online=True,
+        )
+        expensive_match = self.create_tutor(
+            "Price Match",
+            (
+                (self.math, TeachingLevel.GCSE, "40.00"),
+                (self.english, TeachingLevel.GCSE, "20.00"),
+            ),
+            online=True,
+        )
+
+        response = self.search(
+            subject=self.math.pk,
+            level=TeachingLevel.GCSE,
+            maximum_price="25.00",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["page_obj"].paginator.count, 0)
+
+        response = self.search(
+            subject=self.math.pk,
+            level=TeachingLevel.A_LEVEL,
+            minimum_price="15.00",
+            maximum_price="25.00",
+        )
+        self.assertEqual(self.profile_ids(response), {tutor.pk})
+        self.assertEqual(
+            response.context["page_obj"].object_list[0].matching_price,
+            Decimal("20.00"),
+        )
+        self.assertContains(response, "From £20.00 per hour")
+        self.assertContains(response, "Same")
+        self.assertContains(response, "Default profile picture")
+        self.assertContains(
+            response,
+            reverse(
+                "tutors:public_profile",
+                args=(tutor.public_id,),
+            ),
+        )
+        self.assertNotIn(expensive_match.pk, self.profile_ids(response))
+        subject_results = self.search(subject=self.math.pk)
+        subject_ids = [
+            profile.pk
+            for profile in subject_results.context["page_obj"].object_list
+        ]
+        self.assertEqual(subject_ids.count(tutor.pk), 1)
+
+    def test_subject_price_availability_badges_mode_and_town_filters(self):
+        matching = self.create_tutor(
+            "Math Match",
+            [(self.math, TeachingLevel.GCSE, "25.00")],
+            town="York",
+            in_person=True,
+        )
+        english = self.create_tutor(
+            "English Tutor",
+            [(self.english, TeachingLevel.GCSE, "30.00")],
+            town="York",
+            in_person=True,
+        )
+        online = self.create_tutor(
+            "Online Tutor",
+            [(self.math, TeachingLevel.GCSE, "40.00")],
+            online=True,
+            town="Bristol",
+        )
+        AvailabilitySlot.objects.create(
+            tutor=matching,
+            day=AvailabilitySlot.Day.MONDAY,
+            period=AvailabilityPeriod.MORNING,
+        )
+        AvailabilitySlot.objects.create(
+            tutor=matching,
+            day=AvailabilitySlot.Day.MONDAY,
+            period=AvailabilityPeriod.EVENING,
+        )
+        AvailabilitySlot.objects.create(
+            tutor=english,
+            day=AvailabilitySlot.Day.TUESDAY,
+            period=AvailabilityPeriod.MORNING,
+        )
+        self.add_badge(matching)
+        self.add_badge(matching, self.trusted)
+        self.add_badge(english)
+        self.add_badge(online)
+        self.add_badge(online, self.trusted)
+
+        cases = (
+            ({"subject": self.math.pk}, {matching.pk, online.pk}),
+            ({"level": TeachingLevel.GCSE}, {matching.pk, english.pk, online.pk}),
+            ({"minimum_price": "30.00"}, {english.pk, online.pk}),
+            ({"maximum_price": "25.00"}, {matching.pk}),
+            ({"day": "0"}, {matching.pk}),
+            ({"day": "0", "period": "morning"}, {matching.pk}),
+            ({"period": "evening"}, {matching.pk}),
+            ({"mode": "online"}, {online.pk}),
+            ({"mode": "in_person"}, {matching.pk, english.pk}),
+            ({"town": "yOrK"}, {matching.pk, english.pk}),
+            ({"badges": [self.trusted.pk]}, {matching.pk, online.pk}),
+            (
+                {"badges": [self.identity.pk, self.trusted.pk]},
+                {matching.pk, online.pk},
+            ),
+            (
+                {
+                    "subject": self.math.pk,
+                    "maximum_price": "30.00",
+                    "day": "0",
+                    "period": "morning",
+                    "mode": "in_person",
+                    "town": "YORK",
+                    "badges": [self.identity.pk, self.trusted.pk],
+                },
+                {matching.pk},
+            ),
+        )
+        for params, expected in cases:
+            with self.subTest(filters=params):
+                response = self.search(**params)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.profile_ids(response), expected)
+
+        day_only = self.search(day="0")
+        self.assertEqual(
+            [profile.pk for profile in day_only.context["page_obj"].object_list].count(
+                matching.pk,
+            ),
+            1,
+        )
+
+    def test_badge_filter_uses_expiry_revocation_and_identity_rules(self):
+        expired = self.create_tutor(
+            "Expired Badge",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        revoked = self.create_tutor(
+            "Revoked Badge",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        dbs_only = self.create_tutor(
+            "DBS Without ID",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        valid = self.create_tutor(
+            "Valid Badge",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        self.add_badge(
+            expired,
+            expires_on=timezone.localdate() - timedelta(days=1),
+        )
+        self.add_badge(revoked, status=TutorBadge.Status.EXPIRED)
+        dbs_type = BadgeType.objects.get(code="ENHANCED_DBS")
+        self.add_badge(dbs_only, dbs_type)
+        self.add_badge(valid)
+        self.add_badge(valid, self.trusted)
+        self.add_badge(valid, dbs_type)
+
+        response = self.search(badges=[self.identity.pk])
+        self.assertEqual(self.profile_ids(response), {valid.pk})
+        response = self.search(badges=[dbs_type.pk])
+        self.assertEqual(self.profile_ids(response), {valid.pk})
+        self.add_badge(valid, status=TutorBadge.Status.REJECTED)
+        self.assertEqual(
+            self.profile_ids(self.search(badges=[self.trusted.pk])),
+            {valid.pk},
+        )
+        revoked_badge = revoked.badges.get(badge_type=self.identity)
+        revoked_badge.status = TutorBadge.Status.APPROVED
+        revoked_badge.expires_on = timezone.localdate()
+        revoked_badge.save(update_fields=("status", "expires_on"))
+        self.assertIn(revoked.pk, self.profile_ids(self.search(badges=[self.identity.pk])))
+        revoked_badge.status = TutorBadge.Status.EXPIRED
+        revoked_badge.save(update_fields=("status",))
+        self.assertNotIn(revoked.pk, self.profile_ids(self.search(badges=[self.identity.pk])))
+
+    def test_search_and_public_profile_share_visibility_rule(self):
+        visible = self.create_tutor(
+            "Visible Tutor",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        hidden_profiles = (
+            self.create_tutor(
+                "Unpublished Tutor",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+                published=False,
+            ),
+            self.create_tutor(
+                "Unverified Tutor",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+                verified=False,
+            ),
+            self.create_tutor(
+                "Inactive Tutor",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+                active=False,
+            ),
+        )
+        response = self.search()
+        self.assertEqual(self.profile_ids(response), {visible.pk})
+        for profile in hidden_profiles:
+            self.assertEqual(
+                self.client.get(
+                    reverse("tutors:public_profile", args=(profile.public_id,)),
+                ).status_code,
+                404,
+            )
+
+    def test_invalid_filters_show_validation_errors_without_server_error(self):
+        response = self.search(
+            level="invalid-level",
+            day="8",
+            minimum_price="501.00",
+            maximum_price="10.00",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["page_obj"])
+        self.assertIn("level", response.context["form"].errors)
+        self.assertIn("day", response.context["form"].errors)
+        self.assertIn("minimum_price", response.context["form"].errors)
+
+        response = self.search(minimum_price="40.00", maximum_price="20.00")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("maximum_price", response.context["form"].errors)
+
+    def test_pagination_is_stable_and_keeps_filters(self):
+        profiles = [
+            self.create_tutor(
+                f"Pagination Tutor {index:02}",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+            )
+            for index in range(13)
+        ]
+        response = self.search(subject=self.math.pk)
+        page = response.context["page_obj"]
+        self.assertEqual(page.paginator.per_page, 12)
+        self.assertEqual(page.paginator.count, 13)
+        self.assertTrue(page.has_next())
+        first_page_ids = [profile.pk for profile in page.object_list]
+        self.assertEqual(first_page_ids[0], profiles[-1].pk)
+        self.assertEqual(len(first_page_ids), len(set(first_page_ids)))
+
+        next_response = self.search(
+            subject=self.math.pk,
+            page=page.next_page_number(),
+        )
+        self.assertEqual(
+            next_response.context["page_obj"].paginator.count,
+            13,
+        )
+        second_page_ids = [
+            profile.pk
+            for profile in next_response.context["page_obj"].object_list
+        ]
+        self.assertEqual(len(second_page_ids), 1)
+        self.assertFalse(set(first_page_ids) & set(second_page_ids))
+        self.assertContains(response, f"subject={self.math.pk}&amp;page=2")
+        self.assertEqual(set(first_page_ids + second_page_ids), {p.pk for p in profiles})
+
+    def test_result_query_count_is_flat_as_tutors_are_added(self):
+        self.create_tutor(
+            "One Result",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        with CaptureQueriesContext(connection) as one_queries:
+            one_response = self.search(subject=self.math.pk)
+        self.assertEqual(one_response.status_code, 200)
+
+        for index in range(8):
+            profile = self.create_tutor(
+                f"More Result {index}",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+            )
+            self.add_badge(profile)
+        with CaptureQueriesContext(connection) as many_queries:
+            many_response = self.search(subject=self.math.pk)
+        self.assertEqual(many_response.status_code, 200)
+        self.assertEqual(len(one_queries), len(many_queries))
+        self.assertEqual(many_response.context["page_obj"].paginator.count, 9)
+
+
 class SubjectOfferTests(TestCase):
     def setUp(self):
         self.tutor = User.objects.create_user(

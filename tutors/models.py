@@ -89,7 +89,20 @@ class Subject(models.Model):
         return self.name
 
 
+class TutorProfileQuerySet(models.QuerySet):
+    def publicly_visible(self):
+        return self.filter(
+            Q(user__email_verified_at__isnull=False)
+            | Q(user__is_superuser=True),
+            is_published=True,
+            user__role="TUTOR",
+            user__is_active=True,
+        )
+
+
 class TutorProfile(BaseModel):
+    objects = TutorProfileQuerySet.as_manager()
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,

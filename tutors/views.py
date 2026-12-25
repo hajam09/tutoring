@@ -1,11 +1,12 @@
 from pathlib import PurePosixPath
 
+from django.core.paginator import Paginator
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Subquery
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -22,6 +23,7 @@ from .forms import (
     TutorQualificationForm,
     TutorBadgeApplicationForm,
     TutorBadgeWithdrawForm,
+    TutorSearchForm,
     SubjectOfferedDeleteForm,
     SubjectOfferedForm,
     availability_slot_field_name,
@@ -32,14 +34,20 @@ from .models import (
     AvailabilitySlot,
     BadgeType,
     Education,
+    SubjectOffered,
     TeachingFeature,
     TutorProfile,
     TutorQualification,
     TutorBadge,
     TutorBadgeAudit,
-    SubjectOffered,
 )
-from .services import get_public_badges
+from .services import (
+    annotate_valid_identity,
+    filter_tutors_by_valid_badge,
+    get_public_badges,
+    public_badge_items,
+    valid_badges_queryset,
+)
 
 
 def _education_entries(profile):
@@ -94,6 +102,96 @@ def _availability_grid(slots, form=None):
             )
         rows.append({"day_label": day_label, "cells": cells})
     return rows
+
+
+@login_not_required
+def search_tutors(request):
+    form = TutorSearchForm(request.GET)
+    page_obj = None
+    querystring_params = request.GET.copy()
+    querystring_params.pop("page", None)
+    querystring = querystring_params.urlencode()
+
+    if form.is_valid():
+        filters = form.cleaned_data
+        matching_offers = SubjectOffered.objects.filter(
+            tutor_id=OuterRef("pk"),
+        )
+        if filters["subject"]:
+            matching_offers = matching_offers.filter(
+                subject=filters["subject"],
+            )
+        if filters["level"]:
+            matching_offers = matching_offers.filter(level=filters["level"])
+        if filters["minimum_price"] is not None:
+            matching_offers = matching_offers.filter(
+                price_per_hour__gte=filters["minimum_price"],
+            )
+        if filters["maximum_price"] is not None:
+            matching_offers = matching_offers.filter(
+                price_per_hour__lte=filters["maximum_price"],
+            )
+
+        profiles = TutorProfile.objects.publicly_visible().select_related("user")
+        profiles = profiles.annotate(
+            matching_price=Subquery(
+                matching_offers.order_by("price_per_hour", "pk").values(
+                    "price_per_hour",
+                )[:1],
+            ),
+        ).filter(Exists(matching_offers))
+
+        if filters["day"] is not None or filters["period"]:
+            matching_slots = AvailabilitySlot.objects.filter(
+                tutor_id=OuterRef("pk"),
+            )
+            if filters["day"] is not None:
+                matching_slots = matching_slots.filter(day=filters["day"])
+            if filters["period"]:
+                matching_slots = matching_slots.filter(
+                    period=filters["period"],
+                )
+            profiles = profiles.filter(Exists(matching_slots))
+
+        if filters["mode"] == "online":
+            profiles = profiles.filter(teaches_online=True)
+        elif filters["mode"] == "in_person":
+            profiles = profiles.filter(teaches_in_person=True)
+        if filters["town"]:
+            profiles = profiles.filter(
+                teaches_in_person=True,
+                town__icontains=filters["town"],
+            )
+
+        for badge_type in filters["badges"]:
+            profiles = filter_tutors_by_valid_badge(
+                profiles,
+                badge_type.code,
+            )
+
+        profiles = annotate_valid_identity(profiles).prefetch_related(
+            Prefetch(
+                "badges",
+                queryset=valid_badges_queryset().select_related("badge_type"),
+                to_attr="valid_badges",
+            ),
+        ).order_by("-created_at", "-pk")
+        page_obj = Paginator(profiles, 12).get_page(request.GET.get("page"))
+        for profile in page_obj.object_list:
+            profile.public_badges = public_badge_items(
+                profile.valid_badges,
+                profile.has_valid_identity,
+            )
+
+    return render(
+        request,
+        "tutors/search.html",
+        {
+            "form": form,
+            "page_obj": page_obj,
+            "querystring": querystring,
+        },
+    )
 
 
 @role_required(User.Role.TUTOR)
@@ -567,7 +665,7 @@ def download_badge_evidence(request, badge_id):
 
 @login_not_required
 def public_profile(request, public_id):
-    profiles = TutorProfile.objects.select_related("user").prefetch_related(
+    profiles = TutorProfile.objects.publicly_visible().select_related("user").prefetch_related(
         Prefetch(
             "teaching_features",
             queryset=TeachingFeature.objects.filter(active=True),
@@ -597,16 +695,7 @@ def public_profile(request, public_id):
             queryset=AvailabilitySlot.objects.order_by("day", "period"),
         ),
     )
-    profile = get_object_or_404(
-        profiles.filter(
-            Q(user__email_verified_at__isnull=False)
-            | Q(user__is_superuser=True)
-        ),
-        public_id=public_id,
-        is_published=True,
-        user__role=User.Role.TUTOR,
-        user__is_active=True,
-    )
+    profile = get_object_or_404(profiles, public_id=public_id)
     subject_offers = list(profile.subject_offers.all())
     availability_slots = list(profile.availability_slots.all())
     subject_offer_context = _subject_offer_display(subject_offers)

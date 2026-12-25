@@ -1217,6 +1217,7 @@ URL_ACCESS_TABLE = {
     "tutors:badge_application_add": User.Role.TUTOR,
     "tutors:badge_application_withdraw": User.Role.TUTOR,
     "tutors:badge_evidence": "qualification_staff",
+    "tutors:search": "public",
     "tutors:edit_availability": User.Role.TUTOR,
     "tutors:subject_offer_add": User.Role.TUTOR,
     "tutors:subject_offer_edit": User.Role.TUTOR,
