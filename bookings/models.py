@@ -4,7 +4,12 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import BaseModel
-from tutors.models import Subject, TutorProfile, TeachingLevel
+from tutors.models import (
+    Subject,
+    TeachingLevel,
+    TutorProfile,
+    validate_public_tutor_text,
+)
 
 
 class Lesson(BaseModel):
@@ -45,6 +50,13 @@ class Lesson(BaseModel):
         max_length=16,
         choices=Status.choices,
         default=Status.REQUESTED,
+    )
+    responded_at = models.DateTimeField(blank=True, null=True)
+    decline_reason = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        validators=[validate_public_tutor_text],
     )
 
     class Meta:

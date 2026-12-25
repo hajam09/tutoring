@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}{% if decision == "accept" %}Accept{% else %}Decline{% endif %} lesson request | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>{% if decision == "accept" %}Accept{% else %}Decline{% endif %} lesson request</h1>
+    <p>
+        {{ lesson.student.first_name }} — {{ lesson.subject.name }},
+        {{ lesson.get_level_display }} on
+        {{ lesson.start_at|date:"j F Y, H:i" }} UK time.
+    </p>
+    <p>
+        Agreed price: £{{ lesson.price_per_hour|floatformat:2 }} per hour
+        (£{{ lesson.amount|floatformat:2 }} total).
+    </p>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        <div>
+            {{ form.confirm }}
+            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                {{ form.confirm.label }}
+            </label>
+            {% for error in form.confirm.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+        </div>
+        {% if decision == "decline" %}
+            <div>
+                <label class="form-label" for="{{ form.decline_reason.id_for_label }}">
+                    {{ form.decline_reason.label }}
+                </label>
+                {{ form.decline_reason }}
+                {% for error in form.decline_reason.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+            </div>
+        {% endif %}
+        {% for error in form.non_field_errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+        <div class="d-flex gap-2">
+            <button class="btn {% if decision == 'accept' %}btn-success{% else %}btn-danger{% endif %}"
+                    type="submit">
+                Confirm {% if decision == "accept" %}acceptance{% else %}decline{% endif %}
+            </button>
+            <a class="btn btn-outline-secondary" href="{% url 'bookings:lesson_requests' %}">
+                Cancel
+            </a>
+        </div>
+    </form>
+{% endblock %}

@@ -5,8 +5,10 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models import ParentLink, StudentProfile
 from accounts.permissions import can_interact
 from accounts.services import get_approved_children
 from tutors.models import (
@@ -16,6 +18,7 @@ from tutors.models import (
     SubjectOffered,
     TutorProfile,
 )
+from tutors.models import validate_public_tutor_text
 from tutors.services import has_valid_badge
 
 from .models import Lesson
@@ -34,6 +37,14 @@ AVAILABLE_PERIOD_TIMES = {
 
 
 class LessonRequestError(Exception):
+    pass
+
+
+class LessonDecisionError(Exception):
+    pass
+
+
+class LessonNotFound(Exception):
     pass
 
 
@@ -122,6 +133,16 @@ def _validate_requester(requesting_user, student):
         )
 
 
+def _validate_safeguarding(tutor, student, lesson_date):
+    if is_minor_on_date(student, lesson_date):
+        for code in ("IDENTITY", "ENHANCED_DBS"):
+            if not has_valid_badge(tutor, code, as_of=lesson_date):
+                raise LessonRequestError(
+                    "This tutor does not meet the safeguarding requirements "
+                    "for a student under 18 on the lesson date."
+                )
+
+
 def create_lesson_request(
     *,
     requesting_user,
@@ -182,13 +203,7 @@ def create_lesson_request(
                 )
 
             lesson_date = start_local.date()
-            if is_minor_on_date(locked_student, lesson_date):
-                for code in ("IDENTITY", "ENHANCED_DBS"):
-                    if not has_valid_badge(tutor, code, as_of=lesson_date):
-                        raise LessonRequestError(
-                            "This tutor does not meet the safeguarding requirements "
-                            "for a student under 18 on the lesson date."
-                        )
+            _validate_safeguarding(tutor, locked_student, lesson_date)
 
             existing_slots = list(
                 AvailabilitySlot.objects.filter(tutor=tutor).values_list(
@@ -241,3 +256,163 @@ def create_lesson_request(
                 ) from error
     except User.DoesNotExist as error:
         raise LessonRequestError("The selected student is unavailable.") from error
+
+
+def _lesson_snapshot(lesson_id, tutor_user):
+    lesson = (
+        Lesson.objects.select_related("tutor", "student")
+        .filter(pk=lesson_id, tutor__user_id=tutor_user.pk)
+        .first()
+    )
+    if lesson is None:
+        raise LessonNotFound
+    return lesson
+
+
+def _lock_lesson_participants(snapshot):
+    tutor = (
+        TutorProfile.objects.select_for_update(of=("self",))
+        .select_related("user")
+        .get(pk=snapshot.tutor_id)
+    )
+    student_profile = (
+        StudentProfile.objects.select_for_update(of=("self",))
+        .select_related("user")
+        .get(user_id=snapshot.student_id)
+    )
+    lesson = (
+        Lesson.objects.select_for_update(of=("self",))
+        .select_related("tutor__user", "student", "booked_by")
+        .get(pk=snapshot.pk)
+    )
+    return tutor, student_profile, lesson
+
+
+def _check_lesson_owner(lesson, tutor_user):
+    if lesson.tutor.user_id != tutor_user.pk:
+        raise LessonNotFound
+
+
+def _validate_lesson_can_be_confirmed(tutor, student, booked_by, lesson):
+    now = timezone.now()
+    if lesson.start_at <= now:
+        raise LessonDecisionError(
+            "This request has expired because its start time passed."
+        )
+    if (
+        not tutor.user.is_active
+        or not tutor.user.is_email_verified
+        or not student.is_active
+        or not student.is_email_verified
+    ):
+        raise LessonDecisionError(
+            "Both the tutor and student accounts must be active and verified."
+        )
+    if not can_interact(student):
+        raise LessonDecisionError("The student is not currently allowed to interact.")
+    if not TutorProfile.objects.publicly_visible().filter(pk=tutor.pk).exists():
+        raise LessonDecisionError("This tutor profile is no longer publicly visible.")
+
+    if booked_by.role == User.Role.PARENT:
+        ParentLink.objects.select_for_update().filter(
+            student=student,
+            parent=booked_by,
+            status=ParentLink.Status.APPROVED,
+        ).first()
+    try:
+        _validate_requester(booked_by, student)
+    except LessonRequestError as error:
+        raise LessonDecisionError(
+            "The original booker is no longer allowed to book for this student."
+        ) from error
+
+    lesson_date = lesson.start_at.astimezone(UK_TIME_ZONE).date()
+    try:
+        _validate_safeguarding(tutor, student, lesson_date)
+    except LessonRequestError as error:
+        raise LessonDecisionError(str(error)) from error
+
+    overlapping = (
+        Lesson.objects.filter(status=Lesson.Status.CONFIRMED)
+        .exclude(pk=lesson.pk)
+        .filter(
+            start_at__lt=lesson.start_at
+            + timedelta(minutes=lesson.duration_minutes),
+            start_at__gte=lesson.start_at - timedelta(minutes=180),
+        )
+        .filter(Q(tutor_id=tutor.pk) | Q(student_id=student.pk))
+    )
+    for confirmed in overlapping.only("start_at", "duration_minutes"):
+        confirmed_end = confirmed.start_at + timedelta(
+            minutes=confirmed.duration_minutes,
+        )
+        if (
+            confirmed.start_at
+            < lesson.start_at + timedelta(minutes=lesson.duration_minutes)
+            and confirmed_end > lesson.start_at
+        ):
+            raise LessonDecisionError(
+                "This lesson overlaps another confirmed lesson."
+            )
+
+
+def accept_lesson_request(*, lesson_id, tutor_user):
+    snapshot = _lesson_snapshot(lesson_id, tutor_user)
+    with transaction.atomic():
+        tutor, student_profile, lesson = _lock_lesson_participants(snapshot)
+        _check_lesson_owner(lesson, tutor_user)
+        if lesson.status != Lesson.Status.REQUESTED:
+            raise LessonDecisionError(
+                "Only a requested lesson can be accepted."
+            )
+        student = student_profile.user
+        _validate_lesson_can_be_confirmed(
+            tutor,
+            student,
+            lesson.booked_by,
+            lesson,
+        )
+        lesson.status = Lesson.Status.CONFIRMED
+        lesson.responded_at = timezone.now()
+        lesson.decline_reason = ""
+        lesson.save(
+            update_fields=(
+                "status",
+                "responded_at",
+                "decline_reason",
+                "updated_at",
+            ),
+        )
+        return lesson
+
+
+def decline_lesson_request(*, lesson_id, tutor_user, reason=""):
+    snapshot = _lesson_snapshot(lesson_id, tutor_user)
+    with transaction.atomic():
+        _, _, lesson = _lock_lesson_participants(snapshot)
+        _check_lesson_owner(lesson, tutor_user)
+        if lesson.status != Lesson.Status.REQUESTED:
+            raise LessonDecisionError(
+                "Only a requested lesson can be declined."
+            )
+        reason = reason.strip()
+        if len(reason) > 500:
+            raise LessonDecisionError("The decline reason cannot exceed 500 characters.")
+        try:
+            validate_public_tutor_text(reason)
+        except ValidationError as error:
+            raise LessonDecisionError(
+                "Do not include email addresses, phone numbers or links."
+            ) from error
+        lesson.status = Lesson.Status.DECLINED
+        lesson.responded_at = timezone.now()
+        lesson.decline_reason = reason
+        lesson.save(
+            update_fields=(
+                "status",
+                "responded_at",
+                "decline_reason",
+                "updated_at",
+            ),
+        )
+        return lesson

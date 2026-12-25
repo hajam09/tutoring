@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Lesson requests | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Lesson requests</h1>
+    {% if lessons %}
+        <div class="list-group">
+            {% for lesson in lessons %}
+                <article class="list-group-item">
+                    <h2 class="h5">
+                        {{ lesson.student.first_name }}
+                        — {{ lesson.student_age_group }}
+                    </h2>
+                    {% if lesson.booked_by.role == "PARENT" %}
+                        <p>Booked by {{ lesson.booked_by.get_full_name }}</p>
+                    {% endif %}
+                    <p>
+                        {{ lesson.subject.name }} — {{ lesson.get_level_display }}
+                    </p>
+                    <p>
+                        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time;
+                        {{ lesson.duration_minutes }} minutes
+                    </p>
+                    <p>
+                        £{{ lesson.price_per_hour|floatformat:2 }} per hour
+                        (£{{ lesson.amount|floatformat:2 }} total)
+                    </p>
+                    {% if lesson.is_expired %}
+                        <p class="text-body-secondary">Expired — the start time has passed.</p>
+                    {% else %}
+                        <div class="d-flex gap-2">
+                            <a class="btn btn-success btn-sm"
+                               href="{% url 'bookings:respond_to_lesson' lesson.pk 'accept' %}">
+                                Accept
+                            </a>
+                            <a class="btn btn-outline-danger btn-sm"
+                               href="{% url 'bookings:respond_to_lesson' lesson.pk 'decline' %}">
+                                Decline
+                            </a>
+                        </div>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>You have no lesson requests.</p>
+    {% endif %}
+{% endblock %}

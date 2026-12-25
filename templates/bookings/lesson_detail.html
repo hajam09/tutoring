@@ -4,7 +4,18 @@
 
 {% block content %}
     <h1>Lesson request</h1>
-    <p>Your lesson request has been sent.</p>
+    {% if lesson.status == "REQUESTED" %}
+        <p>Your lesson request has been sent.</p>
+    {% elif lesson.status == "CONFIRMED" %}
+        <p>The tutor confirmed this lesson request.</p>
+    {% elif lesson.status == "DECLINED" %}
+        <p>The tutor declined this lesson request.</p>
+        {% if lesson.decline_reason %}
+            <p>Reason: {{ lesson.decline_reason }}</p>
+        {% endif %}
+    {% else %}
+        <p>Status: {{ lesson.get_status_display }}</p>
+    {% endif %}
     <dl>
         <dt>Tutor</dt>
         <dd>{{ lesson.tutor.user.first_name }} {{ lesson.tutor.user.last_name|slice:":1" }}.</dd>
@@ -22,6 +33,10 @@
         <dd>£{{ lesson.amount|floatformat:2 }}</dd>
         <dt>Status</dt>
         <dd>{{ lesson.get_status_display }}</dd>
+        {% if lesson.responded_at %}
+            <dt>Responded</dt>
+            <dd>{{ lesson.responded_at|date:"j F Y, H:i" }}</dd>
+        {% endif %}
     </dl>
     <a href="{% url 'tutors:public_profile' lesson.tutor.public_id %}">
         Return to tutor profile

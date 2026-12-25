@@ -19,6 +19,7 @@
                     <a href="{% url 'accounts:profile' %}">My profile</a>
                     {% if user.role == "TUTOR" %}
                         <a href="{% url 'tutors:my_badges' %}">My badges</a>
+                        <a href="{% url 'bookings:lesson_requests' %}">Lesson requests</a>
                     {% endif %}
                     <a href="{% url 'tutors:my_favourites' %}">My favourites</a>
                     <a href="{% url 'accounts:dashboard' %}">Dashboard</a>

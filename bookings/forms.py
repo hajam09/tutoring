@@ -6,7 +6,12 @@ from django.core.exceptions import ValidationError
 
 from accounts.models import User
 from accounts.services import get_approved_children
-from tutors.models import Subject, SubjectOffered, TeachingLevel
+from tutors.models import (
+    Subject,
+    SubjectOffered,
+    TeachingLevel,
+    validate_public_tutor_text,
+)
 
 UK_TIME_ZONE = ZoneInfo("Europe/London")
 
@@ -109,3 +114,18 @@ class LessonRequestForm(forms.Form):
         if self.requesting_user.role == User.Role.STUDENT:
             return self.requesting_user
         return self.cleaned_data["student"]
+
+
+class LessonDecisionForm(forms.Form):
+    confirm = forms.BooleanField(
+        required=True,
+        label="I confirm this decision",
+    )
+    decline_reason = forms.CharField(
+        required=False,
+        max_length=500,
+        strip=True,
+        validators=[validate_public_tutor_text],
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label="Reason for declining (optional)",
+    )

@@ -1227,6 +1227,8 @@ URL_ACCESS_TABLE = {
     "tutors:public_profile": "public",
     "bookings:request_lesson": "lesson_request",
     "bookings:lesson_detail": "lesson_detail",
+    "bookings:lesson_requests": User.Role.TUTOR,
+    "bookings:respond_to_lesson": "lesson_action",,
 }
 
 
@@ -1373,6 +1375,10 @@ class TableDrivenPermissionsTests(TestCase):
                 "tutor_public_id": self.booking_tutor.tutor_profile.public_id,
             },
             "bookings:lesson_detail": {"lesson_id": 999999},
+            "bookings:respond_to_lesson": {
+                "lesson_id": 999999,
+                "decision": "accept",
+            },
             "tutors:toggle_favourite": {
                 "tutor_id": self.users["tutor"].tutor_profile.pk,
             },
@@ -1511,6 +1517,9 @@ class TableDrivenPermissionsTests(TestCase):
                         )
                     elif policy == "lesson_detail":
                         self.assertEqual(response.status_code, 404)
+                    elif policy == "lesson_action":
+                        expected_status = 404 if user_kind == "tutor" else 403
+                        self.assertEqual(response.status_code, expected_status)
                     elif (
                         route_name
                         in {
