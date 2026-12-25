@@ -10,16 +10,23 @@ from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import reverse
+from django.urls import get_resolver, reverse
+from django.urls.resolvers import URLPattern, URLResolver
 from django.utils import timezone
 from django.views import View
+from django.views.generic.detail import DetailView
 from PIL import Image
 
-from .decorators import role_required, verified_email_required
 from .forms import MAX_PROFILE_PICTURE_SIZE
-from .mixins import RoleRequiredMixin, VerifiedEmailRequiredMixin
+from .permissions import (
+    OwnershipRequiredMixin,
+    RoleRequiredMixin,
+    VerifiedEmailRequiredMixin,
+    role_required,
+    verified_email_required,
+)
 from .models import ParentProfile, StudentProfile, TutorProfile
 from .verification import create_verification_token
 
@@ -964,3 +971,197 @@ class ProfilePageTests(TestCase):
         self.assertFalse(os.path.exists(replacement_path))
         self.user.refresh_from_db()
         self.assertFalse(self.user.picture)
+
+
+URL_ACCESS_TABLE = {
+    "home": "public",
+    "accounts:login": "public",
+    "accounts:logout": "authenticated",
+    "accounts:password_change": "authenticated",
+    "accounts:password_change_done": "authenticated",
+    "accounts:password_reset": "public",
+    "accounts:password_reset_done": "public",
+    "accounts:password_reset_confirm": "public",
+    "accounts:password_reset_complete": "public",
+    "accounts:register": "public",
+    "accounts:profile": "authenticated",
+    "accounts:check_email": "public",
+    "accounts:verify_email": "public",
+    "accounts:resend_verification": "public",
+    "accounts:dashboard": "authenticated",
+    "accounts:tutor_dashboard": User.Role.TUTOR,
+    "accounts:student_dashboard": User.Role.STUDENT,
+    "accounts:parent_dashboard": User.Role.PARENT,
+}
+
+
+def named_project_urls(url_patterns, namespace="", prefix=""):
+    for pattern in url_patterns:
+        route = str(pattern.pattern)
+        current_prefix = f"{prefix}{route}"
+        if isinstance(pattern, URLResolver):
+            if current_prefix.startswith("admin/"):
+                continue
+            current_namespace = namespace
+            if pattern.namespace:
+                current_namespace = (
+                    f"{namespace}:{pattern.namespace}" if namespace else pattern.namespace
+                )
+            yield from named_project_urls(
+                pattern.url_patterns,
+                namespace=current_namespace,
+                prefix=current_prefix,
+            )
+        elif isinstance(pattern, URLPattern):
+            if current_prefix.startswith("admin/") or current_prefix.startswith("media/"):
+                continue
+            if pattern.name is not None:
+                name = f"{namespace}:{pattern.name}" if namespace else pattern.name
+                yield name, current_prefix
+            else:
+                yield f"<unnamed>:{current_prefix}", current_prefix
+
+
+class TableDrivenPermissionsTests(TestCase):
+    def setUp(self):
+        self.users = {
+            "unverified": User.objects.create_user(
+                email="unverified@example.com",
+                role=User.Role.STUDENT,
+                password="Valid-password-123",
+            ),
+            "tutor": User.objects.create_user(
+                email="tutor@example.com",
+                role=User.Role.TUTOR,
+                password="Valid-password-123",
+            ),
+            "student": User.objects.create_user(
+                email="student@example.com",
+                role=User.Role.STUDENT,
+                password="Valid-password-123",
+            ),
+            "parent": User.objects.create_user(
+                email="parent@example.com",
+                role=User.Role.PARENT,
+                password="Valid-password-123",
+            ),
+            "admin": User.objects.create_superuser(
+                email="admin@example.com",
+                password="Valid-password-123",
+            ),
+        }
+        for user_name in ("tutor", "student", "parent"):
+            self.users[user_name].email_verified_at = timezone.now()
+            self.users[user_name].save(update_fields=["email_verified_at"])
+
+    def url_for(self, route_name):
+        kwargs = {
+            "accounts:password_reset_confirm": {
+                "uidb64": "invalid",
+                "token": "invalid-token",
+            },
+            "accounts:verify_email": {"token": "tampered"},
+        }
+        return reverse(route_name, kwargs=kwargs.get(route_name))
+
+    def make_request(self, route_name, user_name):
+        self.client.logout()
+        if user_name != "visitor":
+            self.client.force_login(self.users[user_name])
+
+        url = self.url_for(route_name)
+        if route_name == "accounts:logout":
+            return self.client.post(url)
+        return self.client.get(url)
+
+    def test_every_project_url_matches_the_access_table(self):
+        actual_route_names = {
+            name for name, _ in named_project_urls(get_resolver().url_patterns)
+        }
+        self.assertEqual(actual_route_names, set(URL_ACCESS_TABLE))
+
+        user_kinds = ("visitor", "unverified", "tutor", "student", "parent", "admin")
+        for route_name, policy in URL_ACCESS_TABLE.items():
+            for user_kind in user_kinds:
+                with self.subTest(route=route_name, user=user_kind):
+                    response = self.make_request(route_name, user_kind)
+                    if user_kind == "visitor" and policy != "public":
+                        self.assertEqual(response.status_code, 302)
+                        self.assertIn(
+                            reverse("accounts:login"),
+                            response["Location"],
+                        )
+                    elif policy == "public":
+                        self.assertNotEqual(response.status_code, 403)
+                        if user_kind == "visitor":
+                            self.assertNotIn(
+                                reverse("accounts:login"),
+                                response.get("Location", ""),
+                            )
+                    elif policy == "authenticated":
+                        self.assertNotEqual(response.status_code, 403)
+                        if route_name == "accounts:dashboard":
+                            self.assertEqual(response.status_code, 302)
+                    elif policy == self.users[user_kind].role:
+                        self.assertEqual(response.status_code, 200)
+                    else:
+                        self.assertEqual(response.status_code, 403)
+
+    def test_unlisted_named_project_url_fails_route_table_coverage(self):
+        actual_route_names = {
+            name for name, _ in named_project_urls(get_resolver().url_patterns)
+        }
+        self.assertFalse(actual_route_names - set(URL_ACCESS_TABLE))
+        self.assertFalse(set(URL_ACCESS_TABLE) - actual_route_names)
+
+    def test_forbidden_and_missing_pages_use_custom_templates(self):
+        self.client.force_login(self.users["student"])
+        forbidden = self.client.get(reverse("accounts:tutor_dashboard"))
+        missing = self.client.get("/not-a-project-page/")
+
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertTemplateUsed(forbidden, "403.html")
+        self.assertEqual(missing.status_code, 404)
+        self.assertTemplateUsed(missing, "404.html")
+
+
+class TestOwnedObjectView(OwnershipRequiredMixin, DetailView):
+    queryset = StudentProfile.objects.all()
+    owner_field = "user"
+
+    def render_to_response(self, context, **response_kwargs):
+        return HttpResponse(str(self.object.pk), **response_kwargs)
+
+
+class OwnershipPermissionTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            email="owner@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+        )
+        self.other_user = User.objects.create_user(
+            email="other@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+        )
+        self.owned_profile = StudentProfile.objects.get(user=self.owner)
+        self.other_profile = StudentProfile.objects.get(user=self.other_user)
+        self.factory = RequestFactory()
+
+    def test_owner_can_get_object_and_another_user_gets_404(self):
+        request = self.factory.get("/test-profile/")
+        request.user = self.owner
+        response = TestOwnedObjectView.as_view()(
+            request,
+            pk=self.owned_profile.pk,
+        )
+        self.assertEqual(response.status_code, 200)
+
+        request = self.factory.get("/test-profile/")
+        request.user = self.owner
+        with self.assertRaises(Http404):
+            TestOwnedObjectView.as_view()(
+                request,
+                pk=self.other_profile.pk,
+            )

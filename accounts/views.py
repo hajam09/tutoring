@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.contrib.auth.decorators import login_required
+from django.contrib.auth.decorators import login_not_required, login_required
 from django.core import signing
 from django.db import transaction
 from django.shortcuts import redirect, render
@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.views.generic import TemplateView
 
 from .forms import ProfileForm, RegistrationForm, ResendVerificationForm
-from .mixins import RoleRequiredMixin
+from .permissions import RoleRequiredMixin
 from .models import StudentProfile
 from .verification import (
     EMAIL_VERIFICATION_MAX_AGE,
@@ -19,6 +19,7 @@ from .verification import (
 User = get_user_model()
 
 
+@login_not_required
 def register(request):
     if request.method == "POST":
         form = RegistrationForm(request.POST)
@@ -37,6 +38,7 @@ def register(request):
     return render(request, "accounts/register.html", {"form": form})
 
 
+@login_not_required
 def check_email(request):
     return render(request, "accounts/check_email.html")
 
@@ -49,6 +51,7 @@ def _invalid_verification(request):
     )
 
 
+@login_not_required
 def verify_email(request, token):
     try:
         payload = signing.loads(
@@ -73,6 +76,7 @@ def verify_email(request, token):
     return render(request, "accounts/verification_success.html")
 
 
+@login_not_required
 def resend_verification(request):
     if request.method == "POST":
         form = ResendVerificationForm(request.POST)
