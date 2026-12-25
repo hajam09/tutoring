@@ -84,6 +84,7 @@
                 {% else %}
                     <p>No qualifications added.</p>
                 {% endif %}
+                {% include "tutors/_earned_badges.html" with badges_heading_id="preview-badges-heading" %}
                 <h4>Subjects and prices</h4>
                 {% if subject_offers %}
                     <p>From £{{ lowest_price|floatformat:2 }} per hour</p>

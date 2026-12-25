@@ -39,6 +39,7 @@ from .models import (
     TutorBadgeAudit,
     SubjectOffered,
 )
+from .services import get_public_badges
 
 
 def _education_entries(profile):
@@ -142,6 +143,7 @@ def edit_profile(request):
             "preview_features": profile.teaching_features.filter(active=True),
             "education_entries": _education_entries(profile),
             "qualification_entries": _qualification_entries(profile),
+            "earned_badges": get_public_badges(profile),
             **_subject_offer_display(subject_offers),
             "availability_grid": _availability_grid(availability_slots),
             "availability_is_set": bool(availability_slots),
@@ -613,6 +615,7 @@ def public_profile(request, public_id):
         "tutors/public_profile.html",
         {
             "profile": profile,
+            "earned_badges": get_public_badges(profile),
             **subject_offer_context,
             "availability_grid": _availability_grid(availability_slots),
             "availability_is_set": bool(availability_slots),

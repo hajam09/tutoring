@@ -41,7 +41,7 @@ from .models import (
     TutorBadge,
     TutorBadgeAudit,
 )
-from .services import has_valid_badge
+from .services import get_public_badges, get_valid_badges, has_valid_badge
 
 User = get_user_model()
 
@@ -1396,6 +1396,203 @@ class TutorBadgeReviewTests(TestCase):
             ).count(),
             1,
         )
+
+
+class PublicTutorBadgeTests(TestCase):
+    def setUp(self):
+        self.tutor = User.objects.create_user(
+            email="public-badges.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.profile.is_published = True
+        self.profile.save(update_fields=("is_published",))
+        self.client.force_login(self.tutor)
+        self.badge_types = {
+            badge_type.code: badge_type
+            for badge_type in BadgeType.objects.filter(
+                code__in=(
+                    "IDENTITY",
+                    "ENHANCED_DBS",
+                    "SC_CLEARANCE",
+                    "QUALIFICATION",
+                    "TRUSTED_BY_SCHOOL",
+                )
+            )
+        }
+
+    def make_badge(self, code, status=TutorBadge.Status.APPROVED, **overrides):
+        values = {
+            "tutor": self.profile,
+            "badge_type": self.badge_types[code],
+            "status": status,
+            "reviewed_at": timezone.now(),
+        }
+        values.update(overrides)
+        return TutorBadge.objects.create(**values)
+
+    def public_url(self):
+        return reverse("tutors:public_profile", args=(self.profile.public_id,))
+
+    def test_only_active_approved_unexpired_badges_are_valid(self):
+        for status in TutorBadge.Status.values:
+            with self.subTest(status=status):
+                badge_type = BadgeType.objects.create(
+                    code=f"STATUS_{status}",
+                    name=f"{status.title()} status test",
+                    description="Test",
+                    evidence_guidance="Test",
+                )
+                badge = TutorBadge.objects.create(
+                    tutor=self.profile,
+                    badge_type=badge_type,
+                    status=status,
+                    reviewed_at=timezone.now(),
+                )
+                valid_badges = get_valid_badges(self.profile)
+                self.assertEqual(
+                    badge in valid_badges,
+                    status == TutorBadge.Status.APPROVED,
+                )
+                badge.delete()
+
+        identity = self.make_badge("IDENTITY")
+        today = timezone.localdate()
+        identity.expires_on = today - timedelta(days=1)
+        identity.save(update_fields=("expires_on",))
+        self.assertFalse(has_valid_badge(self.profile, "IDENTITY"))
+        identity.expires_on = today
+        identity.save(update_fields=("expires_on",))
+        self.assertTrue(has_valid_badge(self.profile, "IDENTITY"))
+        self.assertTrue(has_valid_badge(self.tutor, "IDENTITY"))
+        identity.expires_on = today + timedelta(days=1)
+        identity.save(update_fields=("expires_on",))
+        self.assertTrue(has_valid_badge(self.profile, "IDENTITY"))
+
+        identity.badge_type.active = False
+        identity.badge_type.save(update_fields=("active",))
+        self.assertFalse(has_valid_badge(self.profile, "IDENTITY"))
+        self.assertNotIn(identity, get_valid_badges(self.profile))
+
+    def test_sc_clearance_alone_is_not_dbs_and_dbs_requires_identity(self):
+        self.make_badge("SC_CLEARANCE")
+        dbs = self.make_badge(
+            "ENHANCED_DBS",
+            certificate_issued_on=date(2024, 3, 1),
+        )
+        self.assertTrue(has_valid_badge(self.profile, "SC_CLEARANCE"))
+        self.assertFalse(has_valid_badge(self.profile, "ENHANCED_DBS"))
+        self.assertNotIn(dbs, get_valid_badges(self.profile))
+
+        self.make_badge("IDENTITY")
+        self.assertTrue(has_valid_badge(self.profile, "ENHANCED_DBS"))
+        self.assertIn(dbs, get_valid_badges(self.profile))
+
+    def test_badges_show_on_public_profile_and_preview_without_private_data(self):
+        reviewer = User.objects.create_user(
+            email="private.badge.reviewer@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            first_name="Hidden",
+            last_name="Reviewer",
+        )
+        checked_at = timezone.now().replace(year=2024, month=5, day=10)
+        for code in (
+            "IDENTITY",
+            "ENHANCED_DBS",
+            "SC_CLEARANCE",
+            "QUALIFICATION",
+            "TRUSTED_BY_SCHOOL",
+        ):
+            self.make_badge(
+                code,
+                evidence="tutor_badge_evidence/private-document.pdf",
+                tutor_note="PRIVATE_TUTOR_NOTE",
+                reviewed_by=reviewer,
+                reviewed_at=checked_at,
+                rejection_reason="PRIVATE_REJECTION_REASON",
+                certificate_issued_on=(
+                    date(2023, 2, 1) if code == "ENHANCED_DBS" else None
+                ),
+            )
+
+        expected_content = (
+            "Identity verified",
+            "Enhanced DBS (children&#x27;s barred list)",
+            "SC cleared",
+            "Qualification verified",
+            "Trusted by school",
+            "Checked May 2024",
+            "Certificate issued February 2023",
+            "national security vetting",
+            "not a guarantee of safety",
+            "not mean every listed qualification was checked",
+        )
+        for url in (self.public_url(), reverse("tutors:edit_profile")):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            for text in expected_content:
+                self.assertContains(response, text)
+            for private_value in (
+                "PRIVATE_TUTOR_NOTE",
+                "PRIVATE_REJECTION_REASON",
+                "Hidden Reviewer",
+                reviewer.email,
+                "private-document.pdf",
+            ):
+                self.assertNotContains(response, private_value)
+
+    def test_pending_rejected_expired_and_revoked_badges_are_hidden_immediately(self):
+        badge_type = self.badge_types["IDENTITY"]
+        application = self.make_badge("IDENTITY", status=TutorBadge.Status.PENDING)
+        self.assertNotContains(self.client.get(self.public_url()), "Identity verified")
+        application.status = TutorBadge.Status.APPROVED
+        application.save(update_fields=("status",))
+        self.assertContains(self.client.get(self.public_url()), "Identity verified")
+
+        for status in (TutorBadge.Status.REJECTED, TutorBadge.Status.EXPIRED):
+            application.status = status
+            application.save(update_fields=("status",))
+            self.assertNotContains(
+                self.client.get(self.public_url()),
+                "Identity verified",
+            )
+
+        application.status = TutorBadge.Status.APPROVED
+        application.save(update_fields=("status",))
+        self.assertContains(self.client.get(self.public_url()), "Identity verified")
+        application.status = TutorBadge.Status.EXPIRED
+        application.save(update_fields=("status",))
+        self.assertFalse(has_valid_badge(self.profile, badge_type.code))
+        self.assertNotContains(self.client.get(self.public_url()), "Identity verified")
+
+    def test_badge_query_count_is_constant_as_badges_are_added(self):
+        self.make_badge("IDENTITY")
+        with CaptureQueriesContext(connection) as one_badge_queries:
+            response = self.client.get(self.public_url())
+        self.assertEqual(response.status_code, 200)
+
+        for code in (
+            "ENHANCED_DBS",
+            "SC_CLEARANCE",
+            "QUALIFICATION",
+            "TRUSTED_BY_SCHOOL",
+        ):
+            self.make_badge(code)
+        with CaptureQueriesContext(connection) as multiple_badge_queries:
+            response = self.client.get(self.public_url())
+        self.assertEqual(response.status_code, 200)
+
+        def badge_query_count(queries):
+            return sum(
+                "tutors_tutorbadge" in query["sql"]
+                for query in queries
+            )
+
+        self.assertEqual(badge_query_count(one_badge_queries), 1)
+        self.assertEqual(badge_query_count(multiple_badge_queries), 1)
 
 
 class SubjectOfferTests(TestCase):

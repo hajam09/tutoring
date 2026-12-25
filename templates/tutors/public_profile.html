@@ -87,6 +87,8 @@
             </section>
         {% endif %}
 
+        {% include "tutors/_earned_badges.html" with badges_heading_id="public-badges-heading" %}
+
         {% if subject_offers %}
             <section class="mt-4" aria-labelledby="subjects-offered-heading">
                 <h2 id="subjects-offered-heading">Subjects offered</h2>

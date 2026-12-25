@@ -1,0 +1,23 @@
+{% if earned_badges %}
+    <section class="mt-4" aria-labelledby="{{ badges_heading_id }}">
+        <h2 id="{{ badges_heading_id }}">Badges</h2>
+        <ul class="list-group">
+            {% for item in earned_badges %}
+                <li class="list-group-item">
+                    <h3 class="h5">{{ item.label }}</h3>
+                    <p class="mb-1">{{ item.explanation }}</p>
+                    {% if item.badge.reviewed_at %}
+                        <p class="mb-1">
+                            Checked {{ item.badge.reviewed_at|date:"F Y" }}
+                        </p>
+                    {% endif %}
+                    {% if item.badge.badge_type.code == "ENHANCED_DBS" and item.badge.certificate_issued_on %}
+                        <p class="mb-0">
+                            Certificate issued {{ item.badge.certificate_issued_on|date:"F Y" }}
+                        </p>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    </section>
+{% endif %}
