@@ -1,3 +1,6 @@
+from io import BytesIO
+import warnings
+
 from django import forms
 from django.contrib.auth.forms import (
     AdminUserCreationForm as DjangoAdminUserCreationForm,
@@ -5,8 +8,78 @@ from django.contrib.auth.forms import (
 )
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .models import StudentProfile, User
+
+
+MAX_PROFILE_PICTURE_SIZE = 2 * 1024 * 1024
+MAX_PROFILE_PICTURE_PIXELS = 20_000_000
+PROFILE_PICTURE_FORMATS = {
+    "JPEG": ("JPEG", "jpg"),
+    "PNG": ("PNG", "png"),
+    "WEBP": ("WEBP", "webp"),
+}
+
+
+class ProfilePictureField(forms.ImageField):
+    def clean(self, data, initial=None):
+        if data and hasattr(data, "size") and data.size > MAX_PROFILE_PICTURE_SIZE:
+            raise ValidationError("Picture must be no larger than 2 MB.")
+
+        uploaded_file = super().clean(data, initial)
+        if not uploaded_file or not hasattr(uploaded_file, "read"):
+            return uploaded_file
+
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                uploaded_file.seek(0)
+                with Image.open(uploaded_file) as image:
+                    image_format = image.format
+                    if image_format not in PROFILE_PICTURE_FORMATS:
+                        raise ValidationError(
+                            "Upload a JPEG, PNG or WebP picture."
+                        )
+                    image.verify()
+
+                uploaded_file.seek(0)
+                with Image.open(uploaded_file) as image:
+                    width, height = image.size
+                    if width * height > MAX_PROFILE_PICTURE_PIXELS:
+                        raise ValidationError(
+                            "Picture dimensions are too large."
+                        )
+
+                    image = ImageOps.exif_transpose(image)
+                    image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+                    output_format, extension = PROFILE_PICTURE_FORMATS[image_format]
+                    if output_format == "JPEG":
+                        image = image.convert("RGB")
+                    else:
+                        image = image.copy()
+                    image.info.clear()
+
+                    output = BytesIO()
+                    image.save(output, format=output_format)
+        except ValidationError:
+            raise
+        except (
+            OSError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+            UnidentifiedImageError,
+        ) as error:
+            raise ValidationError(
+                "Upload a valid JPEG, PNG or WebP picture."
+            ) from error
+
+        image_content = output.getvalue()
+        if len(image_content) > MAX_PROFILE_PICTURE_SIZE:
+            raise ValidationError("Processed picture must be no larger than 2 MB.")
+        processed_file = ContentFile(image_content, name=f"profile.{extension}")
+        return processed_file
 
 
 class RegistrationForm(forms.ModelForm):
@@ -97,6 +170,23 @@ class ResendVerificationForm(forms.Form):
 
     def clean_email(self):
         return self.cleaned_data["email"].strip().lower()
+
+
+class ProfileForm(forms.ModelForm):
+    picture = ProfilePictureField(required=False)
+    clear_picture = forms.BooleanField(required=False)
+
+    class Meta:
+        model = User
+        fields = ("first_name", "last_name", "picture")
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if self.cleaned_data.get("clear_picture"):
+            user.picture = None
+        if commit:
+            user.save()
+        return user
 
 
 class UserCreationForm(DjangoAdminUserCreationForm):

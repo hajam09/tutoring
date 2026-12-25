@@ -15,6 +15,7 @@
             <a class="navbar-brand fw-semibold" href="{% url 'home' %}">Tutoring</a>
             <div class="ms-auto d-flex align-items-center gap-3">
                 {% if user.is_authenticated %}
+                    <a href="{% url 'accounts:profile' %}">My profile</a>
                     <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
                     <a href="{% url 'accounts:password_change' %}">Change password</a>
                     <form method="post" action="{% url 'accounts:logout' %}" class="m-0">

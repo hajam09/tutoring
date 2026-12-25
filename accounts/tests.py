@@ -1,18 +1,24 @@
+import os
+from io import BytesIO
 import re
 from datetime import date, timedelta
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import authenticate, get_user_model
 from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
+from PIL import Image
 
 from .decorators import role_required, verified_email_required
+from .forms import MAX_PROFILE_PICTURE_SIZE
 from .mixins import RoleRequiredMixin, VerifiedEmailRequiredMixin
 from .models import ParentProfile, StudentProfile, TutorProfile
 from .verification import create_verification_token
@@ -724,3 +730,237 @@ class AuthenticationAndDashboardTests(TestCase):
         reused_response = self.client.get(reset_link)
         self.assertEqual(reused_response.status_code, 200)
         self.assertFalse(reused_response.context["validlink"])
+
+
+class ProfilePageTests(TestCase):
+    def setUp(self):
+        self.media_directory = TemporaryDirectory()
+        self.addCleanup(self.media_directory.cleanup)
+        override = override_settings(MEDIA_ROOT=self.media_directory.name)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.user = User.objects.create_user(
+            email="student@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name="Before",
+            last_name="Name",
+        )
+        self.profile = StudentProfile.objects.get(user=self.user)
+        self.profile.date_of_birth = date(2008, 3, 4)
+        self.profile.save(update_fields=["date_of_birth"])
+        self.client.force_login(self.user)
+        self.profile_url = reverse("accounts:profile")
+
+    def make_image_upload(
+        self,
+        image_format="PNG",
+        *,
+        size=(640, 480),
+        name=None,
+        exif=None,
+    ):
+        output = BytesIO()
+        image = Image.new("RGB", size, color="teal")
+        save_options = {}
+        if exif:
+            image_exif = Image.Exif()
+            for key, value in exif.items():
+                image_exif[key] = value
+            save_options["exif"] = image_exif
+        image.save(output, format=image_format, **save_options)
+        extension = {
+            "JPEG": "jpg",
+            "PNG": "png",
+            "WEBP": "webp",
+            "GIF": "gif",
+        }[image_format]
+        return SimpleUploadedFile(
+            name or f"upload.{extension}",
+            output.getvalue(),
+            content_type=f"image/{extension}",
+        )
+
+    def test_name_update_ignores_tampered_read_only_fields_and_shows_avatar(self):
+        page = self.client.get(self.profile_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "images/default-avatar.svg")
+        form = page.context["form"]
+        self.assertEqual(
+            set(form.fields),
+            {"first_name", "last_name", "picture", "clear_picture"},
+        )
+        self.assertNotContains(page, "student_profile.age")
+
+        response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Updated",
+                "last_name": "Student",
+                "email": "changed@example.com",
+                "role": User.Role.PARENT,
+                "date_of_birth": "2000-01-01",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.user.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Updated")
+        self.assertEqual(self.user.email, "student@example.com")
+        self.assertEqual(self.user.role, User.Role.STUDENT)
+        self.assertEqual(self.profile.date_of_birth, date(2008, 3, 4))
+
+    def test_valid_picture_is_resized_saved_with_random_name(self):
+        for image_format, extension, expected_format in (
+            ("PNG", "png", "PNG"),
+            ("JPEG", "jpg", "JPEG"),
+            ("WEBP", "webp", "WEBP"),
+        ):
+            with self.subTest(image_format=image_format):
+                upload = self.make_image_upload(
+                    image_format=image_format,
+                    size=(1024, 800),
+                    name=f"upload.{extension}",
+                )
+                response = self.client.post(
+                    self.profile_url,
+                    {
+                        "first_name": "Before",
+                        "last_name": "Name",
+                        "picture": upload,
+                    },
+                )
+
+                self.assertEqual(response.status_code, 302)
+                self.user.refresh_from_db()
+                self.assertTrue(self.user.picture.name.startswith("profile_pictures/"))
+                self.assertNotIn("upload", self.user.picture.name)
+                with Image.open(self.user.picture.path) as image:
+                    self.assertLessEqual(max(image.size), 512)
+                    self.assertEqual(image.format, expected_format)
+
+    def test_wrong_format_and_renamed_text_file_are_rejected(self):
+        invalid_uploads = (
+            self.make_image_upload(image_format="GIF", name="picture.png"),
+            SimpleUploadedFile(
+                "picture.png",
+                b"this is not an image",
+                content_type="image/png",
+            ),
+        )
+        for upload in invalid_uploads:
+            with self.subTest(filename=upload.name):
+                response = self.client.post(
+                    self.profile_url,
+                    {
+                        "first_name": "Before",
+                        "last_name": "Name",
+                        "picture": upload,
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context["form"].errors)
+
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.picture)
+
+    def test_oversized_file_is_rejected(self):
+        upload = SimpleUploadedFile(
+            "large.png",
+            b"x" * (MAX_PROFILE_PICTURE_SIZE + 1),
+            content_type="image/png",
+        )
+
+        response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "picture": upload,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].errors)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.picture)
+
+    def test_pixel_dimensions_over_limit_are_rejected(self):
+        upload = self.make_image_upload(size=(5000, 5000))
+
+        response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "picture": upload,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].errors)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.picture)
+
+    def test_resaved_picture_drops_exif_metadata(self):
+        upload = self.make_image_upload(
+            image_format="JPEG",
+            name="location.jpg",
+            exif={270: "Sensitive location metadata"},
+        )
+
+        response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "picture": upload,
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.user.refresh_from_db()
+        with Image.open(self.user.picture.path) as image:
+            self.assertEqual(dict(image.getexif()), {})
+
+    def test_replacing_and_removing_picture_deletes_old_file(self):
+        first_response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "picture": self.make_image_upload(name="first.png"),
+            },
+        )
+        self.assertEqual(first_response.status_code, 302)
+        self.user.refresh_from_db()
+        old_path = self.user.picture.path
+        self.assertTrue(os.path.exists(old_path))
+
+        replace_response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "picture": self.make_image_upload(name="second.png"),
+            },
+        )
+        self.assertEqual(replace_response.status_code, 302)
+        self.assertFalse(os.path.exists(old_path))
+        self.user.refresh_from_db()
+        replacement_path = self.user.picture.path
+        self.assertTrue(os.path.exists(replacement_path))
+
+        remove_response = self.client.post(
+            self.profile_url,
+            {
+                "first_name": "Before",
+                "last_name": "Name",
+                "clear_picture": "on",
+            },
+        )
+        self.assertEqual(remove_response.status_code, 302)
+        self.assertFalse(os.path.exists(replacement_path))
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.picture)

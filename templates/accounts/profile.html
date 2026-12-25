@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}My profile | Tutoring{% endblock %}
+
+{% block content %}
+    <h1 class="mb-4">My profile</h1>
+    <section class="mb-4" aria-label="Profile details">
+        {% if user.picture %}
+            <img class="rounded-circle mb-3" src="{{ user.picture.url }}" alt="Profile picture"
+                 width="128" height="128">
+        {% else %}
+            <img class="rounded-circle mb-3" src="{% static 'images/default-avatar.svg' %}"
+                 alt="Default profile picture" width="128" height="128">
+        {% endif %}
+        <dl>
+            <dt>Email</dt>
+            <dd>{{ user.email }}</dd>
+            <dt>Role</dt>
+            <dd>{{ user.get_role_display }}</dd>
+            {% if student_profile %}
+                <dt>Date of birth</dt>
+                <dd>{{ student_profile.date_of_birth|default:"Not provided" }}</dd>
+            {% endif %}
+        </dl>
+    </section>
+    <form method="post" enctype="multipart/form-data" class="col-lg-7">
+        {% csrf_token %}
+        {{ form.first_name.as_field_group }}
+        {{ form.last_name.as_field_group }}
+        {{ form.picture.as_field_group }}
+        {{ form.clear_picture.as_field_group }}
+        <button class="btn btn-primary" type="submit">Save profile</button>
+    </form>
+{% endblock %}

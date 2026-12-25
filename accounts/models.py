@@ -1,3 +1,5 @@
+from pathlib import Path
+from uuid import uuid4
 from datetime import date
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
@@ -5,6 +7,11 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+
+
+def profile_picture_upload_to(instance, filename):
+    extension = Path(filename).suffix.lower()
+    return f"profile_pictures/{uuid4().hex}{extension}"
 
 
 class BaseModel(models.Model):
@@ -74,6 +81,11 @@ class User(AbstractUser, BaseModel):
     username = None
     email = models.EmailField(_("email address"), unique=True)
     role = models.CharField(max_length=7, choices=Role.choices)
+    picture = models.ImageField(
+        upload_to=profile_picture_upload_to,
+        null=True,
+        blank=True,
+    )
     email_verified_at = models.DateTimeField(null=True, blank=True)
     email_verification_sent_at = models.DateTimeField(null=True, blank=True)
 

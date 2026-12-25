@@ -64,6 +64,7 @@ urlpatterns = [
         name="password_reset_complete",
     ),
     path("register/", views.register, name="register"),
+    path("profile/", views.profile, name="profile"),
     path("check-email/", views.check_email, name="check_email"),
     path("verify/<str:token>/", views.verify_email, name="verify_email"),
     path("resend-verification/", views.resend_verification, name="resend_verification"),

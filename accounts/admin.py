@@ -9,7 +9,7 @@ from .models import StudentProfile, User
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin):
     fieldsets = (
-        (None, {"fields": ("email", "password")}),
+        (None, {"fields": ("email", "password", "picture")}),
         (_("Personal info"), {"fields": ("first_name", "last_name")}),
         (_("Role"), {"fields": ("role",)}),
         (_("Email verification"), {"fields": ("email_verified_at",)}),

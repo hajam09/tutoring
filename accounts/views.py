@@ -6,7 +6,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.generic import TemplateView
 
-from .forms import RegistrationForm, ResendVerificationForm
+from .forms import ProfileForm, RegistrationForm, ResendVerificationForm
 from .mixins import RoleRequiredMixin
 from .models import StudentProfile
 from .verification import (
@@ -96,6 +96,34 @@ def resend_verification(request):
         form = ResendVerificationForm()
 
     return render(request, "accounts/resend_verification.html", {"form": form})
+
+
+@login_required
+def profile(request):
+    user = request.user
+    old_picture = user.picture
+
+    if request.method == "POST":
+        form = ProfileForm(request.POST, request.FILES, instance=user)
+        if form.is_valid():
+            user = form.save()
+            if old_picture and old_picture.name != user.picture.name:
+                old_picture.delete(save=False)
+            return redirect("accounts:profile")
+    else:
+        form = ProfileForm(instance=user)
+
+    student_profile = (
+        user.student_profile if user.role == User.Role.STUDENT else None
+    )
+    return render(
+        request,
+        "accounts/profile.html",
+        {
+            "form": form,
+            "student_profile": student_profile,
+        },
+    )
 
 
 @login_required
