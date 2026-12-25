@@ -1,0 +1,88 @@
+from django import forms
+from django.utils import timezone
+
+from accounts.forms import ProfilePictureField
+
+from .models import TeachingFeature, TutorProfile
+
+
+class TutorProfileForm(forms.ModelForm):
+    picture = ProfilePictureField(required=False)
+    clear_picture = forms.BooleanField(required=False)
+    confirm_adult = forms.BooleanField(
+        required=False,
+        label="I am 18 or over",
+    )
+
+    class Meta:
+        model = TutorProfile
+        fields = (
+            "summary",
+            "about",
+            "teaches_online",
+            "teaches_in_person",
+            "town",
+            "teaching_features",
+            "is_published",
+        )
+        widgets = {
+            "about": forms.Textarea(attrs={"rows": 8}),
+            "teaching_features": forms.CheckboxSelectMultiple(),
+        }
+
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        if self.instance.confirmed_adult_at is not None:
+            self.initial["confirm_adult"] = True
+        self.fields["teaching_features"].queryset = TeachingFeature.objects.filter(
+            active=True,
+        )
+        for name, field in self.fields.items():
+            if name in {"teaches_online", "teaches_in_person", "is_published"}:
+                field.widget.attrs["class"] = "form-check-input"
+            elif name == "teaching_features":
+                field.widget.attrs["class"] = "form-check-input"
+            else:
+                field.widget.attrs["class"] = "form-control"
+        self.fields["confirm_adult"].widget.attrs["class"] = "form-check-input"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if not cleaned_data.get("is_published"):
+            return cleaned_data
+
+        if not self.user.is_email_verified:
+            self.add_error("is_published", "Verify your email before publishing.")
+        if not cleaned_data.get("summary", "").strip():
+            self.add_error("summary", "A summary is required to publish.")
+        if not cleaned_data.get("about", "").strip():
+            self.add_error("about", "An about section is required to publish.")
+        teaches_online = cleaned_data.get("teaches_online", False)
+        teaches_in_person = cleaned_data.get("teaches_in_person", False)
+        if not teaches_online and not teaches_in_person:
+            self.add_error(
+                "teaches_online",
+                "Choose at least one teaching mode to publish.",
+            )
+        if teaches_in_person and not cleaned_data.get("town", "").strip():
+            self.add_error("town", "A town is required for in-person teaching.")
+        if not cleaned_data.get("confirm_adult"):
+            self.add_error(
+                "confirm_adult",
+                "Confirm that you are 18 or over to publish.",
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        profile = super().save(commit=False)
+        if (
+            profile.is_published
+            and self.cleaned_data.get("confirm_adult")
+            and profile.confirmed_adult_at is None
+        ):
+            profile.confirmed_adult_at = timezone.now()
+        if commit:
+            profile.save()
+            self.save_m2m()
+        return profile

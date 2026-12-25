@@ -40,8 +40,8 @@ from .models import (
     ParentLink,
     ParentProfile,
     StudentProfile,
-    TutorProfile,
 )
+from tutors.models import TutorProfile
 from .services import (
     ActiveParentLinkExists,
     ParentCodeLookupRefused,
@@ -1197,6 +1197,8 @@ URL_ACCESS_TABLE = {
     "accounts:register_child": "verified_parent",
     "accounts:set_child_password": "public",
     "accounts:resend_child_setup_email": "parent_action",
+    "tutors:edit_profile": User.Role.TUTOR,
+    "tutors:public_profile": "public",
 }
 
 
@@ -1287,6 +1289,9 @@ class TableDrivenPermissionsTests(TestCase):
             "accounts:keep_parent_access": {"link_id": 999999},
             "accounts:parent_child_detail": {
                 "profile_uuid": self.users["student"].student_profile.uuid,
+            },
+            "tutors:public_profile": {
+                "public_id": self.users["tutor"].tutor_profile.public_id,
             },
             "accounts:set_child_password": {
                 "uidb64": "invalid",

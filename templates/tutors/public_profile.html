@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ profile.user.first_name }} | Tutor profile{% endblock %}
+
+{% block content %}
+    <article>
+        <header class="mb-4">
+            {% if profile.user.picture %}
+                <img class="rounded-circle mb-3"
+                     src="{{ profile.user.picture.url }}"
+                     alt="Tutor profile picture"
+                     width="128"
+                     height="128">
+            {% else %}
+                <img class="rounded-circle mb-3"
+                     src="{% static 'images/default-avatar.svg' %}"
+                     alt="Default profile picture"
+                     width="128"
+                     height="128">
+            {% endif %}
+            <h1>
+                {{ profile.user.first_name }}{% if profile.user.last_name %}
+                    {{ profile.user.last_name|slice:":1" }}.
+                {% endif %}
+            </h1>
+            <p class="lead">{{ profile.summary }}</p>
+        </header>
+
+        <section aria-labelledby="about-tutor-heading">
+            <h2 id="about-tutor-heading">About</h2>
+            <p>{{ profile.about|linebreaksbr }}</p>
+        </section>
+
+        <section class="mt-4" aria-labelledby="teaching-mode-heading">
+            <h2 id="teaching-mode-heading">Teaching</h2>
+            <ul>
+                {% if profile.teaches_online %}<li>Online</li>{% endif %}
+                {% if profile.teaches_in_person %}
+                    <li>In person in {{ profile.town }}</li>
+                {% endif %}
+            </ul>
+        </section>
+
+        {% if profile.teaching_features.all %}
+            <section class="mt-4" aria-labelledby="features-heading">
+                <h2 id="features-heading">Teaching features</h2>
+                <ul>
+                    {% for feature in profile.teaching_features.all %}
+                        <li>{{ feature.name }}</li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+    </article>
+{% endblock %}

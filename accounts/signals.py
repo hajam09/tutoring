@@ -1,7 +1,9 @@
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from .models import ParentProfile, StudentProfile, TutorProfile, User
+from tutors.models import TutorProfile
+
+from .models import ParentProfile, StudentProfile, User
 
 
 @receiver(post_save, sender=User)

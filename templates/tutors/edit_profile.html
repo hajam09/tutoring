@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Edit tutor profile | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Edit public tutor profile</h1>
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <form method="post" enctype="multipart/form-data" class="vstack gap-3">
+                {% csrf_token %}
+                {{ form.as_p }}
+                <button class="btn btn-primary align-self-start" type="submit">
+                    Save profile
+                </button>
+            </form>
+        </div>
+        <aside class="col-lg-5" aria-labelledby="profile-preview-heading">
+            <section class="border rounded p-3">
+                <h2 id="profile-preview-heading">Preview</h2>
+                {% if request.user.picture %}
+                    <img class="rounded-circle mb-3"
+                         src="{{ request.user.picture.url }}"
+                         alt="Tutor profile picture"
+                         width="128"
+                         height="128">
+                {% else %}
+                    <img class="rounded-circle mb-3"
+                         src="{% static 'images/default-avatar.svg' %}"
+                         alt="Default profile picture"
+                         width="128"
+                         height="128">
+                {% endif %}
+                <h3>
+                    {{ request.user.first_name }}{% if request.user.last_name %}
+                        {{ request.user.last_name|slice:":1" }}.
+                    {% endif %}
+                </h3>
+                <p>{{ profile.summary }}</p>
+                <p>{{ profile.about|linebreaksbr }}</p>
+                <ul>
+                    {% if profile.teaches_online %}<li>Online</li>{% endif %}
+                    {% if profile.teaches_in_person %}
+                        <li>In person{% if profile.town %} in {{ profile.town }}{% endif %}</li>
+                    {% endif %}
+                </ul>
+                {% if preview_features %}
+                    <h4>Teaching features</h4>
+                    <ul>
+                        {% for feature in preview_features %}
+                            <li>{{ feature.name }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+                {% if profile.is_published %}
+                    <a href="{% url 'tutors:public_profile' profile.public_id %}">
+                        View public profile
+                    </a>
+                {% else %}
+                    <p class="text-body-secondary">This profile is not published.</p>
+                {% endif %}
+            </section>
+        </aside>
+    </div>
+{% endblock %}

@@ -106,14 +106,6 @@ class User(AbstractUser, BaseModel):
         return self.is_superuser or self.email_verified_at is not None
 
 
-class TutorProfile(BaseModel):
-    user = models.OneToOneField(
-        "accounts.User",
-        on_delete=models.CASCADE,
-        related_name="tutor_profile",
-    )
-
-
 class StudentProfile(BaseModel):
     user = models.OneToOneField(
         "accounts.User",
