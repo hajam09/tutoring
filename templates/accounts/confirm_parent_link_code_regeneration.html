@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}Regenerate link code | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Regenerate your link code?</h1>
+    <p>Your current code will stop working immediately.</p>
+    <form method="post" action="{% url 'accounts:regenerate_parent_link_code' %}">
+        {% csrf_token %}
+        <input type="hidden" name="confirm" value="yes">
+        <button class="btn btn-danger" type="submit">Confirm regeneration</button>
+        <a class="btn btn-secondary" href="{% url 'accounts:parent_dashboard' %}">
+            Cancel
+        </a>
+    </form>
+{% endblock %}

@@ -84,4 +84,14 @@ urlpatterns = [
         views.ParentDashboardView.as_view(),
         name="parent_dashboard",
     ),
+    path(
+        "parent-link-code/regenerate/confirm/",
+        views.confirm_parent_link_code_regeneration,
+        name="confirm_parent_link_code_regeneration",
+    ),
+    path(
+        "parent-link-code/regenerate/",
+        views.regenerate_parent_link_code,
+        name="regenerate_parent_link_code",
+    ),
 ]

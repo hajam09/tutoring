@@ -2,13 +2,20 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required, login_required
 from django.core import signing
 from django.db import transaction
+from django.http import HttpResponseNotAllowed
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
 from .forms import ProfileForm, RegistrationForm, ResendVerificationForm
-from .permissions import RoleRequiredMixin
-from .models import StudentProfile
+from .models import ParentProfile, StudentProfile
+from .permissions import (
+    RoleRequiredMixin,
+    role_required,
+    verified_email_required,
+)
+from .services import format_parent_link_code
 from .verification import (
     EMAIL_VERIFICATION_MAX_AGE,
     EMAIL_VERIFICATION_RESEND_COOLDOWN,
@@ -161,3 +168,31 @@ class StudentDashboardView(RoleRequiredMixin, TemplateView):
 class ParentDashboardView(RoleRequiredMixin, TemplateView):
     allowed_roles = (User.Role.PARENT,)
     template_name = "accounts/parent_dashboard.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if self.request.user.is_email_verified:
+            context["parent_link_code"] = format_parent_link_code(
+                self.request.user.parent_profile.link_code
+            )
+        return context
+
+
+@role_required(User.Role.PARENT)
+@verified_email_required
+def confirm_parent_link_code_regeneration(request):
+    return render(request, "accounts/confirm_parent_link_code_regeneration.html")
+
+
+@require_POST
+@role_required(User.Role.PARENT)
+@verified_email_required
+def regenerate_parent_link_code(request):
+    if request.POST.get("confirm") != "yes":
+        return HttpResponseNotAllowed(["POST"])
+
+    with transaction.atomic():
+        profile = ParentProfile.objects.select_for_update().get(user=request.user)
+        profile.link_code = ""
+        profile.save(update_fields=["link_code", "updated_at"])
+    return redirect("accounts:parent_dashboard")

@@ -5,4 +5,14 @@
 {% block content %}
     <h1>Parent dashboard</h1>
     <p>Welcome, {{ user.get_full_name }}.</p>
+    {% if parent_link_code %}
+        <section aria-labelledby="parent-link-code-heading">
+            <h2 id="parent-link-code-heading">Your link code</h2>
+            <p class="fs-4 fw-semibold">{{ parent_link_code }}</p>
+            <a class="btn btn-outline-secondary"
+               href="{% url 'accounts:confirm_parent_link_code_regeneration' %}">
+                Regenerate code
+            </a>
+        </section>
+    {% endif %}
 {% endblock %}

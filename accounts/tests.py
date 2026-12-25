@@ -27,7 +27,18 @@ from .permissions import (
     role_required,
     verified_email_required,
 )
-from .models import ParentProfile, StudentProfile, TutorProfile
+from .models import (
+    PARENT_LINK_CODE_ALPHABET,
+    ParentLinkLookupLimit,
+    ParentProfile,
+    StudentProfile,
+    TutorProfile,
+)
+from .services import (
+    ParentCodeLookupRefused,
+    format_parent_link_code,
+    lookup_parent_by_code,
+)
 from .verification import create_verification_token
 
 User = get_user_model()
@@ -992,6 +1003,10 @@ URL_ACCESS_TABLE = {
     "accounts:tutor_dashboard": User.Role.TUTOR,
     "accounts:student_dashboard": User.Role.STUDENT,
     "accounts:parent_dashboard": User.Role.PARENT,
+    "accounts:confirm_parent_link_code_regeneration": "verified_parent",
+    "accounts:regenerate_parent_link_code": "verified_parent",
+    "accounts:confirm_parent_link_code_regeneration": "verified_parent",
+    "accounts:regenerate_parent_link_code": "verified_parent",
 }
 
 
@@ -1028,6 +1043,11 @@ class TableDrivenPermissionsTests(TestCase):
             "unverified": User.objects.create_user(
                 email="unverified@example.com",
                 role=User.Role.STUDENT,
+                password="Valid-password-123",
+            ),
+            "unverified_parent": User.objects.create_user(
+                email="unverified-parent@example.com",
+                role=User.Role.PARENT,
                 password="Valid-password-123",
             ),
             "tutor": User.objects.create_user(
@@ -1072,6 +1092,8 @@ class TableDrivenPermissionsTests(TestCase):
         url = self.url_for(route_name)
         if route_name == "accounts:logout":
             return self.client.post(url)
+        if route_name == "accounts:regenerate_parent_link_code":
+            return self.client.post(url, {"confirm": "yes"})
         return self.client.get(url)
 
     def test_every_project_url_matches_the_access_table(self):
@@ -1080,7 +1102,15 @@ class TableDrivenPermissionsTests(TestCase):
         }
         self.assertEqual(actual_route_names, set(URL_ACCESS_TABLE))
 
-        user_kinds = ("visitor", "unverified", "tutor", "student", "parent", "admin")
+        user_kinds = (
+            "visitor",
+            "unverified",
+            "unverified_parent",
+            "tutor",
+            "student",
+            "parent",
+            "admin",
+        )
         for route_name, policy in URL_ACCESS_TABLE.items():
             for user_kind in user_kinds:
                 with self.subTest(route=route_name, user=user_kind):
@@ -1102,6 +1132,16 @@ class TableDrivenPermissionsTests(TestCase):
                         self.assertNotEqual(response.status_code, 403)
                         if route_name == "accounts:dashboard":
                             self.assertEqual(response.status_code, 302)
+                    elif policy == "verified_parent":
+                        if user_kind == "parent":
+                            expected_status = (
+                                302
+                                if route_name == "accounts:regenerate_parent_link_code"
+                                else 200
+                            )
+                            self.assertEqual(response.status_code, expected_status)
+                        else:
+                            self.assertEqual(response.status_code, 403)
                     elif policy == self.users[user_kind].role:
                         self.assertEqual(response.status_code, 200)
                     else:
@@ -1164,4 +1204,247 @@ class OwnershipPermissionTests(TestCase):
             TestOwnedObjectView.as_view()(
                 request,
                 pk=self.other_profile.pk,
+            )
+
+
+class ParentLinkCodeTests(TestCase):
+    def setUp(self):
+        self.parent = User.objects.create_user(
+            email="parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.parent_profile = ParentProfile.objects.get(user=self.parent)
+        self.requester = User.objects.create_user(
+            email="student@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+        )
+
+    def assert_lookup_refused(self, code, requester=None, ip="192.0.2.1"):
+        with self.assertRaises(ParentCodeLookupRefused) as raised:
+            lookup_parent_by_code(code, requester or self.requester, ip)
+        self.assertEqual(
+            str(raised.exception),
+            "Unable to find a parent for this code.",
+        )
+
+    def test_code_format_and_uniqueness(self):
+        code = self.parent_profile.link_code
+        self.assertRegex(code, r"^[A-HJ-KM-NP-Z2-9]{8}$")
+        self.assertEqual(len(code), 8)
+
+        other_parent = User.objects.create_user(
+            email="another-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+        other_code = other_parent.parent_profile.link_code
+        self.assertNotEqual(code, other_code)
+        self.assertEqual(len(PARENT_LINK_CODE_ALPHABET), len(set(PARENT_LINK_CODE_ALPHABET)))
+        self.assertTrue(set(code).issubset(set(PARENT_LINK_CODE_ALPHABET)))
+
+    def test_code_generation_retries_existing_code_collision(self):
+        with patch(
+            "accounts.models.generate_parent_link_code",
+            side_effect=(self.parent_profile.link_code, "23456789"),
+        ) as generate_code:
+            other_parent = User.objects.create_user(
+                email="collision-parent@example.com",
+                role=User.Role.PARENT,
+                password="Valid-password-123",
+            )
+
+        self.assertEqual(generate_code.call_count, 2)
+        self.assertEqual(other_parent.parent_profile.link_code, "23456789")
+
+    def test_dashboard_shows_code_only_to_verified_parent(self):
+        self.client.force_login(self.parent)
+        response = self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            format_parent_link_code(self.parent_profile.link_code),
+        )
+
+        unverified_parent = User.objects.create_user(
+            email="unverified-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+        unverified_code = unverified_parent.parent_profile.link_code
+        self.client.force_login(unverified_parent)
+        response = self.client.get(reverse("accounts:parent_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, unverified_code)
+        self.assertNotContains(response, "Regenerate code")
+
+    def test_admin_displays_parent_code_read_only(self):
+        admin = User.objects.create_superuser(
+            email="admin@example.com",
+            password="Valid-password-123",
+        )
+        self.client.force_login(admin)
+
+        response = self.client.get(
+            reverse(
+                "admin:accounts_parentprofile_change",
+                args=(self.parent_profile.pk,),
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.parent_profile.link_code)
+        self.assertNotContains(response, 'name="link_code"')
+
+    def test_only_verified_parent_can_regenerate_their_own_code(self):
+        self.client.force_login(self.parent)
+        confirm_url = reverse("accounts:confirm_parent_link_code_regeneration")
+        regenerate_url = reverse("accounts:regenerate_parent_link_code")
+        old_code = self.parent_profile.link_code
+
+        self.assertEqual(self.client.get(regenerate_url).status_code, 405)
+        self.assertEqual(self.client.get(confirm_url).status_code, 200)
+        response = self.client.post(regenerate_url, {"confirm": "yes"})
+
+        self.assertEqual(response.status_code, 302)
+        self.parent_profile.refresh_from_db()
+        self.assertNotEqual(self.parent_profile.link_code, old_code)
+        self.assert_lookup_refused(old_code, ip="192.0.2.2")
+        self.assertEqual(
+            lookup_parent_by_code(
+                self.parent_profile.link_code,
+                self.requester,
+                "192.0.2.3",
+            ),
+            self.parent_profile,
+        )
+
+        tutor = User.objects.create_user(
+            email="tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.client.force_login(tutor)
+        self.assertEqual(
+            self.client.get(confirm_url).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(regenerate_url, {"confirm": "yes"}).status_code,
+            403,
+        )
+
+        unverified_parent = User.objects.create_user(
+            email="another-unverified-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+        unchanged_code = unverified_parent.parent_profile.link_code
+        self.client.force_login(unverified_parent)
+        self.assertEqual(self.client.get(confirm_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(regenerate_url, {"confirm": "yes"}).status_code,
+            403,
+        )
+        unverified_parent.parent_profile.refresh_from_db()
+        self.assertEqual(unverified_parent.parent_profile.link_code, unchanged_code)
+
+    def test_lookup_normalizes_case_spaces_and_hyphens(self):
+        code = self.parent_profile.link_code
+        supplied_code = f" {code[:4].lower()} - {code[4:].lower()} "
+
+        self.assertEqual(
+            lookup_parent_by_code(supplied_code, self.requester, "192.0.2.10"),
+            self.parent_profile,
+        )
+
+    def test_lookup_ignores_inactive_and_unverified_parents(self):
+        inactive_parent = User.objects.create_user(
+            email="inactive@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            is_active=False,
+            email_verified_at=timezone.now(),
+        )
+        self.assert_lookup_refused(
+            inactive_parent.parent_profile.link_code,
+            ip="192.0.2.11",
+        )
+
+        unverified_parent = User.objects.create_user(
+            email="not-verified@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+        self.assert_lookup_refused(
+            unverified_parent.parent_profile.link_code,
+            ip="192.0.2.12",
+        )
+
+    def test_user_limit_refuses_valid_code_until_window_expires(self):
+        now = timezone.now()
+        for _ in range(5):
+            with patch("accounts.services.timezone.now", return_value=now):
+                self.assert_lookup_refused("INVALID1", ip="192.0.2.20")
+
+        counter = ParentLinkLookupLimit.objects.get(
+            scope=ParentLinkLookupLimit.Scope.USER,
+            key=str(self.requester.pk),
+        )
+        self.assertEqual(counter.failures, 5)
+        with patch("accounts.services.timezone.now", return_value=now):
+            self.assert_lookup_refused(
+                self.parent_profile.link_code,
+                ip="192.0.2.20",
+            )
+
+        with patch(
+            "accounts.services.timezone.now",
+            return_value=now + timedelta(hours=1, seconds=1),
+        ):
+            self.assertEqual(
+                lookup_parent_by_code(
+                    self.parent_profile.link_code,
+                    self.requester,
+                    "192.0.2.20",
+                ),
+                self.parent_profile,
+            )
+
+    def test_ip_limit_is_shared_between_users_and_expires(self):
+        now = timezone.now()
+        for attempt in range(20):
+            requester = User.objects.create_user(
+                email=f"requester-{attempt}@example.com",
+                role=User.Role.STUDENT,
+                password="Valid-password-123",
+            )
+            with patch("accounts.services.timezone.now", return_value=now):
+                self.assert_lookup_refused(
+                    "INVALID1",
+                    requester=requester,
+                    ip="192.0.2.30",
+                )
+
+        self.assert_lookup_refused(
+            self.parent_profile.link_code,
+            requester=self.requester,
+            ip="192.0.2.30",
+        )
+        with patch(
+            "accounts.services.timezone.now",
+            return_value=now + timedelta(hours=1, seconds=1),
+        ):
+            self.assertEqual(
+                lookup_parent_by_code(
+                    self.parent_profile.link_code,
+                    self.requester,
+                    "192.0.2.30",
+                ),
+                self.parent_profile,
             )

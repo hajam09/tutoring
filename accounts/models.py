@@ -1,10 +1,11 @@
-from pathlib import Path
-from uuid import uuid4
 from datetime import date
+from pathlib import Path
+import secrets
+from uuid import uuid4
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -159,3 +160,52 @@ class ParentProfile(BaseModel):
         on_delete=models.CASCADE,
         related_name="parent_profile",
     )
+    link_code = models.CharField(max_length=8, unique=True, editable=False)
+
+    def save(self, *args, **kwargs):
+        if self.link_code:
+            return super().save(*args, **kwargs)
+
+        manager = type(self).objects.using(self._state.db)
+        for _ in range(20):
+            candidate = generate_parent_link_code()
+            if manager.filter(link_code=candidate).exists():
+                continue
+
+            self.link_code = candidate
+            try:
+                with transaction.atomic(using=self._state.db):
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                if manager.filter(link_code=candidate).exists():
+                    self.link_code = ""
+                    continue
+                raise
+
+        raise IntegrityError("Could not generate a unique parent link code.")
+
+
+class ParentLinkLookupLimit(models.Model):
+    class Scope(models.TextChoices):
+        USER = "USER", "User"
+        IP = "IP", "IP address"
+
+    scope = models.CharField(max_length=4, choices=Scope.choices)
+    key = models.CharField(max_length=64)
+    window_started_at = models.DateTimeField()
+    failures = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("scope", "key"),
+                name="unique_parent_link_lookup_scope_key",
+            )
+        ]
+
+
+PARENT_LINK_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def generate_parent_link_code():
+    return "".join(secrets.choice(PARENT_LINK_CODE_ALPHABET) for _ in range(8))

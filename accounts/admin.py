@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.utils.translation import gettext_lazy as _
 
 from .forms import UserChangeForm, UserCreationForm
-from .models import StudentProfile, User
+from .models import ParentProfile, StudentProfile, User
 
 
 @admin.register(User)
@@ -57,4 +57,12 @@ class UserAdmin(DjangoUserAdmin):
 class StudentProfileAdmin(admin.ModelAdmin):
     fields = ("user", "date_of_birth")
     list_display = ("user", "date_of_birth")
+    search_fields = ("user__email", "user__first_name", "user__last_name")
+
+
+@admin.register(ParentProfile)
+class ParentProfileAdmin(admin.ModelAdmin):
+    fields = ("user", "link_code")
+    readonly_fields = ("link_code",)
+    list_display = ("user", "link_code")
     search_fields = ("user__email", "user__first_name", "user__last_name")
