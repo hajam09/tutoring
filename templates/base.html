@@ -20,6 +20,7 @@
                     {% if user.role == "TUTOR" %}
                         <a href="{% url 'tutors:my_badges' %}">My badges</a>
                     {% endif %}
+                    <a href="{% url 'tutors:my_favourites' %}">My favourites</a>
                     <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
                     <a href="{% url 'accounts:password_change' %}">Change password</a>
                     <form method="post" action="{% url 'accounts:logout' %}" class="m-0">

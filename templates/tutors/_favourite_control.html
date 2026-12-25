@@ -1,0 +1,26 @@
+{% if user.is_authenticated %}
+    {% if tutor.user_id != user.pk %}
+        <form method="post"
+              action="{% url 'tutors:toggle_favourite' tutor.pk %}"
+              class="mt-2">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            {% if tutor.is_favourite %}
+                <input type="hidden" name="action" value="remove">
+                <button class="btn btn-outline-secondary btn-sm" type="submit">
+                    Remove from favourites
+                </button>
+            {% else %}
+                <input type="hidden" name="action" value="add">
+                <button class="btn btn-outline-primary btn-sm" type="submit">
+                    Save to favourites
+                </button>
+            {% endif %}
+        </form>
+    {% endif %}
+{% else %}
+    <a class="btn btn-outline-primary btn-sm mt-2"
+       href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">
+        Log in to save
+    </a>
+{% endif %}

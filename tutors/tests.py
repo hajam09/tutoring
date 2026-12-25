@@ -32,6 +32,7 @@ from .models import (
     AvailabilitySlot,
     BadgeType,
     Education,
+    Favourite,
     Subject,
     SubjectOffered,
     TeachingLevel,
@@ -1957,6 +1958,268 @@ class TutorSearchTests(TestCase):
         self.assertEqual(many_response.status_code, 200)
         self.assertEqual(len(one_queries), len(many_queries))
         self.assertEqual(many_response.context["page_obj"].paginator.count, 9)
+
+    def test_price_sorting_uses_filtered_card_price_and_stable_ties(self):
+        cheaper = self.create_tutor(
+            "Cheaper Tutor",
+            [
+                (self.math, TeachingLevel.GCSE, "12.00"),
+                (self.english, TeachingLevel.GCSE, "8.00"),
+            ],
+            online=True,
+        )
+        tied_first = self.create_tutor(
+            "Tie First Tutor",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        tied_second = self.create_tutor(
+            "Tie Second Tutor",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        pricier = self.create_tutor(
+            "Pricier Tutor",
+            [(self.math, TeachingLevel.GCSE, "30.00")],
+            online=True,
+        )
+        tie_stamp = timezone.now() - timedelta(days=5)
+        TutorProfile.objects.filter(pk=tied_first.pk).update(created_at=tie_stamp)
+        TutorProfile.objects.filter(pk=tied_second.pk).update(created_at=tie_stamp)
+
+        self.client.force_login(
+            User.objects.create_user(
+                email="search-sort-user@example.com",
+                role=User.Role.STUDENT,
+                password="Valid-password-123",
+            )
+        )
+        low_response = self.search(sort="price_low", subject=self.math.pk)
+        low_ids = [
+            profile.pk
+            for profile in low_response.context["page_obj"].object_list
+        ]
+        self.assertEqual(
+            low_ids,
+            [cheaper.pk, tied_second.pk, tied_first.pk, pricier.pk],
+        )
+        self.assertEqual(
+            low_response.context["page_obj"].object_list[0].matching_price,
+            Decimal("12.00"),
+        )
+
+        high_ids = [
+            profile.pk
+            for profile in self.search(
+                sort="price_high",
+                subject=self.math.pk,
+            ).context["page_obj"].object_list
+        ]
+        self.assertEqual(
+            high_ids,
+            [pricier.pk, tied_second.pk, tied_first.pk, cheaper.pk],
+        )
+        self.assertEqual(
+            self.search(sort="invalid").context["form"].cleaned_data["sort"],
+            "newest",
+        )
+        low_page = self.search(
+            sort="price_low",
+            subject=self.math.pk,
+            page="1",
+        )
+        self.assertContains(low_page, "sort=price_low")
+        self.assertContains(low_page, f"subject={self.math.pk}")
+
+    def test_sort_ties_remain_stable_across_pages(self):
+        profiles = [
+            self.create_tutor(
+                f"Price Tie {index:02}",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+            )
+            for index in range(13)
+        ]
+        ordered_expected = sorted(profiles, key=lambda profile: profile.pk, reverse=True)
+        first = self.search(sort="price_low")
+        self.assertEqual(first.context["page_obj"].paginator.count, 13)
+        self.assertEqual(
+            [profile.pk for profile in first.context["page_obj"].object_list],
+            [profile.pk for profile in ordered_expected[:12]],
+        )
+        second = self.search(sort="price_low", page="2")
+        self.assertEqual(
+            [profile.pk for profile in second.context["page_obj"].object_list],
+            [profile.pk for profile in ordered_expected[12:]],
+        )
+
+
+class FavouriteTests(TestCase):
+    def setUp(self):
+        self.tutor = User.objects.create_user(
+            email="favourite-target@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            first_name="Target",
+            last_name="Tutor",
+            email_verified_at=timezone.now(),
+        )
+        self.profile = self.tutor.tutor_profile
+        self.profile.is_published = True
+        self.profile.teaches_online = True
+        self.profile.save(update_fields=("is_published", "teaches_online"))
+        self.subject = Subject.objects.get(name="Mathematics")
+        SubjectOffered.objects.create(
+            tutor=self.profile,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            price_per_hour="20.00",
+        )
+        self.student = User.objects.create_user(
+            email="favourite.student@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+        )
+        self.other_user = User.objects.create_user(
+            email="favourite.other@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+        )
+
+    def toggle_url(self):
+        return reverse("tutors:toggle_favourite", kwargs={"tutor_id": self.profile.pk})
+
+    def test_add_remove_are_post_only_idempotent_and_safe_from_external_redirects(self):
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get(self.toggle_url()).status_code, 405)
+        response = self.client.post(
+            self.toggle_url(),
+            {"action": "add", "next": "https://evil.example/"},
+        )
+        self.assertRedirects(
+            response,
+            reverse("tutors:public_profile", args=(self.profile.public_id,)),
+        )
+        self.assertEqual(
+            Favourite.objects.filter(user=self.student, tutor=self.profile).count(),
+            1,
+        )
+        response = self.client.post(
+            self.toggle_url(),
+            {"action": "add", "next": reverse("tutors:search")},
+        )
+        self.assertRedirects(response, reverse("tutors:search"))
+        self.assertEqual(
+            Favourite.objects.filter(user=self.student, tutor=self.profile).count(),
+            1,
+        )
+        response = self.client.post(
+            self.toggle_url(),
+            {"action": "remove", "next": reverse("tutors:search")},
+        )
+        self.assertRedirects(response, reverse("tutors:search"))
+        self.assertFalse(
+            Favourite.objects.filter(user=self.student, tutor=self.profile).exists()
+        )
+        self.client.post(self.toggle_url(), {"action": "remove"})
+        self.assertFalse(
+            Favourite.objects.filter(user=self.student, tutor=self.profile).exists()
+        )
+
+    def test_own_tutor_profile_cannot_be_favourited(self):
+        self.client.force_login(self.tutor)
+        response = self.client.post(self.toggle_url(), {"action": "add"})
+        self.assertRedirects(
+            response,
+            reverse("tutors:public_profile", args=(self.profile.public_id,)),
+        )
+        self.assertFalse(Favourite.objects.filter(tutor=self.profile).exists())
+
+    def test_favourites_are_private_and_hide_profiles_that_are_no_longer_public(self):
+        Favourite.objects.create(user=self.student, tutor=self.profile)
+        private_tutor = User.objects.create_user(
+            email="hidden-favourite-target@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        hidden_profile = private_tutor.tutor_profile
+        hidden_profile.teaches_online = True
+        hidden_profile.save(update_fields=("teaches_online",))
+        SubjectOffered.objects.create(
+            tutor=hidden_profile,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            price_per_hour="15.00",
+        )
+        Favourite.objects.create(user=self.student, tutor=hidden_profile)
+
+        self.client.force_login(self.student)
+        response = self.client.get(reverse("tutors:my_favourites"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [profile.pk for profile in response.context["page_obj"].object_list],
+            [self.profile.pk],
+        )
+        self.assertContains(response, "Target")
+        self.assertContains(response, "Remove from favourites")
+
+        self.client.force_login(self.other_user)
+        response = self.client.get(reverse("tutors:my_favourites"))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["page_obj"].object_list)
+        self.assertNotContains(response, "Target")
+
+    def test_anonymous_user_sees_login_link_and_profile_favourite_state_is_annotated(self):
+        response = self.client.get(reverse("tutors:search"))
+        self.assertContains(response, "Log in to save")
+        self.client.force_login(self.student)
+        self.assertContains(
+            self.client.get(
+                reverse("tutors:public_profile", args=(self.profile.public_id,)),
+            ),
+            "Save to favourites",
+        )
+        Favourite.objects.create(user=self.student, tutor=self.profile)
+        profile_response = self.client.get(
+            reverse("tutors:public_profile", args=(self.profile.public_id,)),
+        )
+        self.assertContains(profile_response, "Remove from favourites")
+
+    def test_favourite_state_and_list_queries_do_not_grow_per_tutor(self):
+        Favourite.objects.create(user=self.student, tutor=self.profile)
+        self.client.force_login(self.student)
+        # Search cards use a correlated exists annotation rather than per-card lookups.
+        with CaptureQueriesContext(connection) as single_search:
+            self.client.get(reverse("tutors:search"))
+        with CaptureQueriesContext(connection) as single_favourites:
+            self.client.get(reverse("tutors:my_favourites"))
+        extra_tutors = []
+        for index in range(6):
+            tutor = User.objects.create_user(
+                email=f"flat-query-favourite-{index}@example.com",
+                role=User.Role.TUTOR,
+                password="Valid-password-123",
+                email_verified_at=timezone.now(),
+            )
+            profile = tutor.tutor_profile
+            profile.is_published = True
+            profile.teaches_online = True
+            profile.save(update_fields=("is_published", "teaches_online"))
+            SubjectOffered.objects.create(
+                tutor=profile,
+                subject=self.subject,
+                level=TeachingLevel.GCSE,
+                price_per_hour="20.00",
+            )
+            Favourite.objects.create(user=self.student, tutor=profile)
+            extra_tutors.append(tutor)
+        with CaptureQueriesContext(connection) as many_search:
+            self.client.get(reverse("tutors:search"))
+        with CaptureQueriesContext(connection) as many_favourites:
+            response = self.client.get(reverse("tutors:my_favourites"))
+        self.assertEqual(response.context["page_obj"].paginator.count, 7)
+        self.assertEqual(len(single_search), len(many_search))
+        self.assertEqual(len(single_favourites), len(many_favourites))
 
 
 class SubjectOfferTests(TestCase):

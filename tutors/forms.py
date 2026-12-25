@@ -266,6 +266,16 @@ class TutorBadgeReviewForm(forms.Form):
 
 
 class TutorSearchForm(forms.Form):
+    sort = forms.CharField(
+        required=False,
+        widget=forms.Select(
+            choices=(
+            ("newest", "Newest"),
+            ("price_low", "Price: low to high"),
+            ("price_high", "Price: high to low"),
+            )
+        ),
+    )
     subject = forms.ModelChoiceField(
         queryset=Subject.objects.filter(active=True),
         required=False,
@@ -337,6 +347,16 @@ class TutorSearchForm(forms.Form):
 
     def clean_town(self):
         return self.cleaned_data["town"].strip()
+
+    def clean_sort(self):
+        sort = self.cleaned_data["sort"]
+        if sort not in {
+            "newest",
+            "price_low",
+            "price_high",
+        }:
+            return "newest"
+        return sort
 
     def clean(self):
         cleaned_data = super().clean()

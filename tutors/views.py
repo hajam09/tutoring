@@ -2,13 +2,15 @@ from pathlib import PurePosixPath
 
 from django.core.paginator import Paginator
 from django.contrib import messages
-from django.contrib.auth.decorators import login_not_required
+from django.contrib.auth.decorators import login_required, login_not_required
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Prefetch, Subquery
+from django.db.models import Exists, OuterRef, Prefetch, Subquery, Value
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.models import User
@@ -40,6 +42,7 @@ from .models import (
     TutorQualification,
     TutorBadge,
     TutorBadgeAudit,
+    Favourite,
 )
 from .services import (
     annotate_valid_identity,
@@ -175,7 +178,20 @@ def search_tutors(request):
                 queryset=valid_badges_queryset().select_related("badge_type"),
                 to_attr="valid_badges",
             ),
-        ).order_by("-created_at", "-pk")
+        )
+        if request.user.is_authenticated:
+            favourite_rows = Favourite.objects.filter(
+                user=request.user,
+                tutor_id=OuterRef("pk"),
+            )
+            profiles = profiles.annotate(is_favourite=Exists(favourite_rows))
+        sort = filters["sort"]
+        if sort == "price_low":
+            profiles = profiles.order_by("matching_price", "-created_at", "-pk")
+        elif sort == "price_high":
+            profiles = profiles.order_by("-matching_price", "-created_at", "-pk")
+        else:
+            profiles = profiles.order_by("-created_at", "-pk")
         page_obj = Paginator(profiles, 12).get_page(request.GET.get("page"))
         for profile in page_obj.object_list:
             profile.public_badges = public_badge_items(
@@ -190,7 +206,74 @@ def search_tutors(request):
             "form": form,
             "page_obj": page_obj,
             "querystring": querystring,
+            "is_authenticated": request.user.is_authenticated,
         },
+    )
+
+
+@login_required
+@require_POST
+def toggle_favourite(request, tutor_id):
+    tutor = get_object_or_404(
+        TutorProfile.objects.publicly_visible(),
+        pk=tutor_id,
+    )
+    if tutor.user_id == request.user.pk:
+        return redirect("tutors:public_profile", public_id=tutor.public_id)
+
+    action = request.POST.get("action")
+    if action == "add":
+        Favourite.objects.get_or_create(user=request.user, tutor=tutor)
+    elif action == "remove":
+        Favourite.objects.filter(user=request.user, tutor=tutor).delete()
+
+    fallback_url = reverse("tutors:public_profile", args=(tutor.public_id,))
+    next_url = request.POST.get("next", "")
+    if url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
+    return redirect(fallback_url)
+
+
+@login_required
+def my_favourites(request):
+    profiles = (
+        TutorProfile.objects.publicly_visible()
+        .filter(favourites__user=request.user)
+        .select_related("user")
+        .annotate(
+            matching_price=Subquery(
+                SubjectOffered.objects.filter(tutor_id=OuterRef("pk"))
+                .order_by("price_per_hour", "pk")
+                .values("price_per_hour")[:1],
+            ),
+        )
+        .annotate(has_valid_identity=Exists(
+            valid_badges_queryset("IDENTITY").filter(tutor_id=OuterRef("pk")),
+        ))
+        .prefetch_related(
+            Prefetch(
+                "badges",
+                queryset=valid_badges_queryset().select_related("badge_type"),
+                to_attr="valid_badges",
+            ),
+        )
+        .order_by("-favourites__created_at", "-pk")
+    )
+    page_obj = Paginator(profiles, 12).get_page(request.GET.get("page"))
+    for profile in page_obj.object_list:
+        profile.public_badges = public_badge_items(
+            profile.valid_badges,
+            profile.has_valid_identity,
+        )
+        profile.is_favourite = True
+    return render(
+        request,
+        "tutors/my_favourites.html",
+        {"page_obj": page_obj},
     )
 
 
@@ -695,6 +778,14 @@ def public_profile(request, public_id):
             queryset=AvailabilitySlot.objects.order_by("day", "period"),
         ),
     )
+    if request.user.is_authenticated:
+        favourite_rows = Favourite.objects.filter(
+            user=request.user,
+            tutor_id=OuterRef("pk"),
+        )
+        profiles = profiles.annotate(is_favourite=Exists(favourite_rows))
+    else:
+        profiles = profiles.annotate(is_favourite=Value(False))
     profile = get_object_or_404(profiles, public_id=public_id)
     subject_offers = list(profile.subject_offers.all())
     availability_slots = list(profile.availability_slots.all())

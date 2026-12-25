@@ -25,6 +25,7 @@
                 {% endif %}
             </h1>
             <p class="lead">{{ profile.summary }}</p>
+            {% include "tutors/_favourite_control.html" with tutor=profile %}
         </header>
 
         <section aria-labelledby="about-tutor-heading">

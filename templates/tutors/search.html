@@ -98,6 +98,7 @@
                                             {% endfor %}
                                         </ul>
                                     {% endif %}
+                                    {% include "tutors/_favourite_control.html" with tutor=tutor %}
                                 </div>
                                 <a class="btn btn-outline-primary"
                                    href="{% url 'tutors:public_profile' tutor.public_id %}">

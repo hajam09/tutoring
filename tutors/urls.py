@@ -6,6 +6,12 @@ app_name = "tutors"
 
 urlpatterns = [
     path("", views.search_tutors, name="search"),
+    path("favourites/", views.my_favourites, name="my_favourites"),
+    path(
+        "<int:tutor_id>/favourite/",
+        views.toggle_favourite,
+        name="toggle_favourite",
+    ),
     path("profile/edit/", views.edit_profile, name="edit_profile"),
     path(
         "profile/availability/edit/",

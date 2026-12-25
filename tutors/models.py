@@ -136,6 +136,30 @@ class TutorProfile(BaseModel):
         db_table = "accounts_tutorprofile"
 
 
+class Favourite(BaseModel):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="tutor_favourites",
+    )
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="favourites",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "tutor"),
+                name="unique_user_tutor_favourite",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user} favours {self.tutor}"
+
+
 class Education(BaseModel):
     tutor = models.ForeignKey(
         TutorProfile,

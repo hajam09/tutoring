@@ -1218,6 +1218,8 @@ URL_ACCESS_TABLE = {
     "tutors:badge_application_withdraw": User.Role.TUTOR,
     "tutors:badge_evidence": "qualification_staff",
     "tutors:search": "public",
+    "tutors:my_favourites": "authenticated",
+    "tutors:toggle_favourite": "authenticated",
     "tutors:edit_availability": User.Role.TUTOR,
     "tutors:subject_offer_add": User.Role.TUTOR,
     "tutors:subject_offer_edit": User.Role.TUTOR,
@@ -1351,6 +1353,9 @@ class TableDrivenPermissionsTests(TestCase):
             "tutors:public_profile": {
                 "public_id": self.users["tutor"].tutor_profile.public_id,
             },
+            "tutors:toggle_favourite": {
+                "tutor_id": self.users["tutor"].tutor_profile.pk,
+            },
             "tutors:education_edit": {"education_id": self.education.pk},
             "tutors:education_delete": {"education_id": self.education.pk},
             "tutors:qualification_edit": {
@@ -1399,6 +1404,11 @@ class TableDrivenPermissionsTests(TestCase):
             return self.client.post(url, {"confirm_delete": "on"})
         if route_name == "tutors:subject_offer_delete":
             return self.client.post(url, {"confirm_delete": "on"})
+        if route_name == "tutors:toggle_favourite":
+            return self.client.post(
+                url,
+                {"action": "add", "next": reverse("tutors:search")},
+            )
         if route_name in {
             "accounts:decide_parent_link",
             "accounts:cancel_parent_link",
