@@ -1,0 +1,111 @@
+from datetime import timezone as datetime_timezone
+from zoneinfo import ZoneInfo
+
+from django import forms
+from django.core.exceptions import ValidationError
+
+from accounts.models import User
+from accounts.services import get_approved_children
+from tutors.models import Subject, SubjectOffered, TeachingLevel
+
+UK_TIME_ZONE = ZoneInfo("Europe/London")
+
+
+class UKLocalDateTimeField(forms.DateTimeField):
+    def __init__(self, **kwargs):
+        kwargs.setdefault("input_formats", ("%Y-%m-%dT%H:%M",))
+        kwargs.setdefault(
+            "widget",
+            forms.DateTimeInput(attrs={"type": "datetime-local"}),
+        )
+        super().__init__(**kwargs)
+
+    def clean(self, value):
+        value = super().clean(value)
+        if value is None:
+            return value
+        local_value = value.astimezone(UK_TIME_ZONE)
+        local_naive = local_value.replace(tzinfo=None)
+        round_trip = (
+            local_naive.replace(tzinfo=UK_TIME_ZONE)
+            .astimezone(datetime_timezone.utc)
+            .astimezone(UK_TIME_ZONE)
+            .replace(tzinfo=None)
+        )
+        if round_trip != local_naive:
+            raise ValidationError("Choose a valid UK local time.")
+        return local_value
+
+
+class LessonRequestForm(forms.Form):
+    subject = forms.ModelChoiceField(queryset=Subject.objects.none())
+    level = forms.ChoiceField(choices=())
+    start_at = UKLocalDateTimeField()
+    duration_minutes = forms.TypedChoiceField(
+        coerce=int,
+        choices=(
+            (30, "30 minutes"),
+            (60, "1 hour"),
+            (90, "1 hour 30 minutes"),
+            (120, "2 hours"),
+            (150, "2 hours 30 minutes"),
+            (180, "3 hours"),
+        ),
+    )
+
+    def __init__(self, *args, tutor, requesting_user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.tutor = tutor
+        self.requesting_user = requesting_user
+        offers = SubjectOffered.objects.filter(tutor=tutor).select_related("subject")
+        self.fields["subject"].queryset = Subject.objects.filter(
+            pk__in=offers.values("subject_id"),
+        ).distinct()
+        self.fields["level"].choices = (
+            ("", "Choose a level"),
+            *sorted(
+                {
+                    (offer.level, offer.get_level_display())
+                    for offer in offers
+                },
+            ),
+        )
+        if requesting_user.role == User.Role.PARENT:
+            children = [
+                child.pk
+                for child in get_approved_children(requesting_user)
+                if child.student_profile.is_minor
+            ]
+            self.fields["student"] = forms.ModelChoiceField(
+                queryset=User.objects.filter(pk__in=children).select_related(
+                    "student_profile",
+                ),
+                label="Student",
+            )
+        for name, field in self.fields.items():
+            field.widget.attrs["class"] = "form-select" if name in {
+                "subject",
+                "level",
+                "duration_minutes",
+                "student",
+            } else "form-control"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        subject = cleaned_data.get("subject")
+        level = cleaned_data.get("level")
+        if subject and level and not SubjectOffered.objects.filter(
+            tutor=self.tutor,
+            subject=subject,
+            level=level,
+        ).exists():
+            self.add_error(
+                "level",
+                "This tutor does not offer that subject at this level.",
+            )
+        return cleaned_data
+
+    def get_student(self):
+        if self.requesting_user.role == User.Role.STUDENT:
+            return self.requesting_user
+        return self.cleaned_data["student"]

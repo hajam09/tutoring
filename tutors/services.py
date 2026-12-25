@@ -31,13 +31,14 @@ PUBLIC_BADGE_COPY = {
 IDENTITY_REQUIRED_BADGE_CODES = {"ENHANCED_DBS"}
 
 
-def valid_badges_queryset(code=None):
+def valid_badges_queryset(code=None, as_of=None):
+    as_of = as_of or timezone.localdate()
     queryset = TutorBadge.objects.filter(
         badge_type__active=True,
         status=TutorBadge.Status.APPROVED,
     ).filter(
         Q(expires_on__isnull=True)
-        | Q(expires_on__gte=timezone.localdate()),
+        | Q(expires_on__gte=as_of),
     )
     if code is not None:
         queryset = queryset.filter(badge_type__code=code)
@@ -77,11 +78,13 @@ def displayable_valid_badges(badges, has_identity=None):
     ]
 
 
-def get_valid_badges(tutor):
+def get_valid_badges(tutor, as_of=None):
     if isinstance(tutor, TutorProfile):
-        queryset = valid_badges_queryset().filter(tutor=tutor)
+        queryset = valid_badges_queryset(as_of=as_of).filter(tutor=tutor)
     elif getattr(tutor, "pk", None) is not None:
-        queryset = valid_badges_queryset().filter(tutor__user_id=tutor.pk)
+        queryset = valid_badges_queryset(as_of=as_of).filter(
+            tutor__user_id=tutor.pk,
+        )
     else:
         return []
     badges = list(
@@ -112,8 +115,8 @@ def public_badge_items(badges, has_identity=None):
     return public_badges
 
 
-def has_valid_badge(tutor, code):
+def has_valid_badge(tutor, code, as_of=None):
     return any(
         badge.badge_type.code == code
-        for badge in get_valid_badges(tutor)
+        for badge in get_valid_badges(tutor, as_of=as_of)
     )

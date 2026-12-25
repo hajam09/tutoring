@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Request a lesson | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Request a lesson with {{ tutor.user.first_name }}</h1>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-primary align-self-start" type="submit">
+            Send lesson request
+        </button>
+    </form>
+{% endblock %}

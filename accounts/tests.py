@@ -1225,6 +1225,8 @@ URL_ACCESS_TABLE = {
     "tutors:subject_offer_edit": User.Role.TUTOR,
     "tutors:subject_offer_delete": User.Role.TUTOR,
     "tutors:public_profile": "public",
+    "bookings:request_lesson": "lesson_request",
+    "bookings:lesson_detail": "lesson_detail",
 }
 
 
@@ -1315,6 +1317,20 @@ class TableDrivenPermissionsTests(TestCase):
             level="gcse",
             price_per_hour="25.00",
         )
+        self.booking_tutor = User.objects.create_user(
+            email="booking-matrix-tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        self.booking_tutor.tutor_profile.is_published = True
+        self.booking_tutor.tutor_profile.save(update_fields=("is_published",))
+        SubjectOffered.objects.create(
+            tutor=self.booking_tutor.tutor_profile,
+            subject=self.subject,
+            level="gcse",
+            price_per_hour="25.00",
+        )
         self.badge_type = BadgeType.objects.create(
             code="MATRIX_BADGE",
             name="Matrix badge",
@@ -1353,6 +1369,10 @@ class TableDrivenPermissionsTests(TestCase):
             "tutors:public_profile": {
                 "public_id": self.users["tutor"].tutor_profile.public_id,
             },
+            "bookings:request_lesson": {
+                "tutor_public_id": self.booking_tutor.tutor_profile.public_id,
+            },
+            "bookings:lesson_detail": {"lesson_id": 999999},
             "tutors:toggle_favourite": {
                 "tutor_id": self.users["tutor"].tutor_profile.pk,
             },
@@ -1482,6 +1502,15 @@ class TableDrivenPermissionsTests(TestCase):
                     elif policy == "qualification_staff":
                         expected_status = 404 if user_kind == "admin" else 403
                         self.assertEqual(response.status_code, expected_status)
+                    elif policy == "lesson_request":
+                        expected_status = 200 if user_kind == "parent" else 403
+                        self.assertEqual(
+                            response.status_code,
+                            expected_status,
+                            response.content[:1000],
+                        )
+                    elif policy == "lesson_detail":
+                        self.assertEqual(response.status_code, 404)
                     elif (
                         route_name
                         in {

@@ -26,6 +26,10 @@
             </h1>
             <p class="lead">{{ profile.summary }}</p>
             {% include "tutors/_favourite_control.html" with tutor=profile %}
+            <a class="btn btn-primary mt-2"
+               href="{% url 'bookings:request_lesson' profile.public_id %}">
+                Request lesson
+            </a>
         </header>
 
         <section aria-labelledby="about-tutor-heading">

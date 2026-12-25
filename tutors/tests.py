@@ -216,7 +216,10 @@ class TutorProfileTests(TestCase):
         self.assertContains(response, "Online")
         self.assertContains(response, "York")
         self.assertNotContains(response, self.tutor.email)
-        self.assertNotContains(response, str(self.profile.public_id))
+        self.assertContains(
+            response,
+            f"/bookings/request/{self.profile.public_id}/",
+        )
 
     def test_public_page_returns_404_for_unpublished_inactive_or_unverified_tutors(self):
         public_url = reverse(

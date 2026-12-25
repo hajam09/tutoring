@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block title %}Lesson request | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Lesson request</h1>
+    <p>Your lesson request has been sent.</p>
+    <dl>
+        <dt>Tutor</dt>
+        <dd>{{ lesson.tutor.user.first_name }} {{ lesson.tutor.user.last_name|slice:":1" }}.</dd>
+        <dt>Student</dt>
+        <dd>{{ lesson.student.get_full_name }}</dd>
+        <dt>Subject and level</dt>
+        <dd>{{ lesson.subject.name }} — {{ lesson.get_level_display }}</dd>
+        <dt>When</dt>
+        <dd>{{ lesson.start_at|date:"l j F Y, H:i" }} UK time</dd>
+        <dt>Duration</dt>
+        <dd>{{ lesson.duration_minutes }} minutes</dd>
+        <dt>Price per hour</dt>
+        <dd>£{{ lesson.price_per_hour|floatformat:2 }}</dd>
+        <dt>Total price</dt>
+        <dd>£{{ lesson.amount|floatformat:2 }}</dd>
+        <dt>Status</dt>
+        <dd>{{ lesson.get_status_display }}</dd>
+    </dl>
+    <a href="{% url 'tutors:public_profile' lesson.tutor.public_id %}">
+        Return to tutor profile
+    </a>
+{% endblock %}
