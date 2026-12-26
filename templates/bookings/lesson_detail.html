@@ -3,9 +3,9 @@
 {% block title %}Lesson request | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Lesson request</h1>
+    <h1>Lesson details</h1>
     {% if lesson.status == "REQUESTED" %}
-        <p>Your lesson request has been sent.</p>
+        <p>This lesson request is awaiting a tutor response.</p>
     {% elif lesson.status == "CONFIRMED" %}
         <p>The tutor confirmed this lesson request.</p>
     {% elif lesson.status == "DECLINED" %}
@@ -16,11 +16,27 @@
     {% else %}
         <p>Status: {{ lesson.get_status_display }}</p>
     {% endif %}
+    {% if lesson.status == "CANCELLED" %}
+        {% if lesson.is_system_cancellation %}
+            <p>{{ lesson.cancellation_reason }}</p>
+        {% elif lesson.cancellation_reason %}
+            <p>Cancellation reason: {{ lesson.cancellation_reason }}</p>
+        {% endif %}
+        {% if lesson.cancellation_is_late %}
+            <p>This cancellation was made inside the notice period.</p>
+        {% endif %}
+    {% endif %}
     <dl>
         <dt>Tutor</dt>
         <dd>{{ lesson.tutor.user.first_name }} {{ lesson.tutor.user.last_name|slice:":1" }}.</dd>
         <dt>Student</dt>
-        <dd>{{ lesson.student.get_full_name }}</dd>
+        <dd>
+            {% if request.user.pk == lesson.tutor.user_id %}
+                {{ lesson.student.first_name }}
+            {% else %}
+                {{ lesson.student.get_full_name }}
+            {% endif %}
+        </dd>
         <dt>Subject and level</dt>
         <dd>{{ lesson.subject.name }} — {{ lesson.get_level_display }}</dd>
         <dt>When</dt>
@@ -38,6 +54,53 @@
             <dd>{{ lesson.responded_at|date:"j F Y, H:i" }}</dd>
         {% endif %}
     </dl>
+    {% if can_cancel or can_propose_reschedule %}
+        <section class="d-flex flex-wrap gap-2 my-3" aria-label="Lesson actions">
+            {% if can_cancel %}
+                <a class="btn btn-outline-danger"
+                   href="{% url 'bookings:cancel_lesson' lesson.pk %}">
+                    Cancel lesson
+                </a>
+            {% endif %}
+            {% if can_propose_reschedule %}
+                <a class="btn btn-outline-primary"
+                   href="{% url 'bookings:reschedule_lesson' lesson.pk %}">
+                    Propose a new time
+                </a>
+            {% endif %}
+        </section>
+    {% endif %}
+    {% if reschedule_requests %}
+        <section class="mt-4" aria-labelledby="reschedule-heading">
+            <h2 id="reschedule-heading">Reschedule history</h2>
+            {% for proposal in reschedule_requests %}
+                <article class="border rounded p-3 mb-3">
+                    <p>
+                        {{ proposal.get_status_display }}:
+                        {{ proposal.new_start_at|date:"l j F Y, H:i" }} UK time
+                    </p>
+                    <p>{{ proposal.reason }}</p>
+                    {% if proposal.can_decide %}
+                        <div class="d-flex gap-2">
+                            <a class="btn btn-primary btn-sm"
+                               href="{% url 'bookings:decide_reschedule' proposal.pk 'accept' %}">
+                                Accept new time
+                            </a>
+                            <a class="btn btn-outline-secondary btn-sm"
+                               href="{% url 'bookings:decide_reschedule' proposal.pk 'decline' %}">
+                                Decline new time
+                            </a>
+                        </div>
+                    {% elif proposal.can_withdraw %}
+                        <a class="btn btn-outline-danger btn-sm"
+                           href="{% url 'bookings:withdraw_reschedule' proposal.pk %}">
+                            Withdraw proposal
+                        </a>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </section>
+    {% endif %}
     <a href="{% url 'tutors:public_profile' lesson.tutor.public_id %}">
         Return to tutor profile
     </a>

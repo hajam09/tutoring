@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}My lessons | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>My lessons</h1>
+    {% if lessons %}
+        <div class="list-group">
+            {% for lesson in lessons %}
+                <a class="list-group-item list-group-item-action"
+                   href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                    <span class="fw-semibold">
+                        {{ lesson.subject.name }} — {{ lesson.get_level_display }}
+                    </span>
+                    <span class="d-block">
+                        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
+                    </span>
+                    {% if user.role == "TUTOR" %}
+                        <span class="d-block">Student: {{ lesson.student.first_name }}</span>
+                    {% else %}
+                        <span class="d-block">
+                            Tutor: {{ lesson.tutor.user.first_name }}
+                            {{ lesson.tutor.user.last_name|slice:":1" }}.
+                        </span>
+                    {% endif %}
+                    <span class="d-block">{{ lesson.get_status_display }}</span>
+                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>You have no lessons.</p>
+    {% endif %}
+{% endblock %}

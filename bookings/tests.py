@@ -7,8 +7,10 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core import mail
 from django.db import IntegrityError, connection, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -24,14 +26,18 @@ from tutors.models import (
     TutorProfile,
 )
 
-from .models import Lesson
+from .models import Lesson, RescheduleRequest
 from .services import (
     LessonDecisionError,
     LessonNotFound,
     LessonRequestError,
     accept_lesson_request,
+    cancel_lesson,
     create_lesson_request,
+    create_reschedule_request,
+    decide_reschedule_request,
     decline_lesson_request,
+    withdraw_reschedule_request,
 )
 
 User = get_user_model()
@@ -455,6 +461,9 @@ class LessonRequestTests(LessonFixtureMixin, TestCase):
             "view.child@example.com",
             date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
         )
+        child.first_name = "Child"
+        child.last_name = "StudentPrivate"
+        child.save(update_fields=("first_name", "last_name"))
         self.link(child)
         self.create_badge("IDENTITY", self.start_at.date())
         self.create_badge("ENHANCED_DBS", self.start_at.date())
@@ -470,6 +479,16 @@ class LessonRequestTests(LessonFixtureMixin, TestCase):
         self.client.force_login(self.other_parent)
         self.assertEqual(self.client.get(detail_url).status_code, 404)
         self.client.force_login(self.tutor_user)
+        tutor_response = self.client.get(detail_url)
+        self.assertEqual(tutor_response.status_code, 200)
+        self.assertContains(tutor_response, "Child")
+        self.assertNotContains(tutor_response, "StudentPrivate")
+        other_tutor = User.objects.create_user(
+            email="lesson.detail.other.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        self.client.force_login(other_tutor)
         self.assertEqual(self.client.get(detail_url).status_code, 404)
 
     def test_request_form_is_role_restricted_and_confirmation_shows_price(self):
@@ -977,3 +996,520 @@ class LessonDecisionConcurrencyTests(TransactionTestCase):
             Lesson.objects.filter(status=Lesson.Status.CONFIRMED).count(),
             1,
         )
+
+
+class LessonChangeTests(LessonFixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.lesson = self.service_request()
+        accept_lesson_request(
+            lesson_id=self.lesson.pk,
+            tutor_user=self.tutor_user,
+        )
+        self.lesson.refresh_from_db()
+
+    def cancel_url(self, lesson=None):
+        return reverse(
+            "bookings:cancel_lesson",
+            kwargs={"lesson_id": (lesson or self.lesson).pk},
+        )
+
+    def reschedule_url(self, lesson=None):
+        return reverse(
+            "bookings:reschedule_lesson",
+            kwargs={"lesson_id": (lesson or self.lesson).pk},
+        )
+
+    def decision_url(self, proposal, decision):
+        return reverse(
+            "bookings:decide_reschedule",
+            kwargs={"reschedule_id": proposal.pk, "decision": decision},
+        )
+
+    def start_after(self, days, hour=10, minute=0):
+        return datetime.combine(
+            self.now_uk.date() + timedelta(days=days),
+            time(hour, minute),
+            tzinfo=UK_TIME_ZONE,
+        )
+
+    def propose(self, actor=None, new_start=None, lesson=None, reason="A change in plans."):
+        return create_reschedule_request(
+            lesson_id=(lesson or self.lesson).pk,
+            actor=actor or self.student,
+            new_start_at=new_start or self.start_at + timedelta(days=1),
+            reason=reason,
+        )
+
+    def test_requested_and_confirmed_lessons_can_be_cancelled_idempotently(self):
+        requested = self.service_request(
+            start_at=self.start_at + timedelta(days=1),
+        )
+        cancelled_request = cancel_lesson(
+            lesson_id=requested.pk,
+            actor=self.tutor_user,
+            reason="The tutor is unavailable.",
+        )
+        self.assertEqual(cancelled_request.status, Lesson.Status.CANCELLED)
+        self.assertEqual(cancelled_request.cancelled_by, self.tutor_user)
+        self.assertIsNotNone(cancelled_request.cancelled_at)
+        self.assertFalse(cancelled_request.cancellation_is_late)
+        self.assertFalse(cancelled_request.is_system_cancellation)
+        self.assertEqual(
+            cancel_lesson(
+                lesson_id=requested.pk,
+                actor=self.tutor_user,
+                reason="Repeated request.",
+            ).cancellation_reason,
+            "The tutor is unavailable.",
+        )
+
+        cancelled_confirmed = cancel_lesson(
+            lesson_id=self.lesson.pk,
+            actor=self.student,
+            reason="I can no longer attend.",
+        )
+        self.assertEqual(cancelled_confirmed.status, Lesson.Status.CANCELLED)
+        self.assertEqual(cancelled_confirmed.cancelled_by, self.student)
+
+    def test_late_cancellation_is_allowed_and_marked(self):
+        self.lesson.start_at = timezone.now() + timedelta(hours=12)
+        self.lesson.save(update_fields=("start_at",))
+        with override_settings(LESSON_NOTICE_PERIOD_HOURS=24):
+            cancelled = cancel_lesson(
+                lesson_id=self.lesson.pk,
+                actor=self.tutor_user,
+                reason="Unexpected circumstances.",
+            )
+        self.assertTrue(cancelled.cancellation_is_late)
+        self.assertEqual(cancelled.status, Lesson.Status.CANCELLED)
+
+    def test_cancellation_requires_a_reason_and_refuses_started_or_closed_lessons(self):
+        with self.assertRaisesMessage(LessonDecisionError, "reason is required"):
+            cancel_lesson(
+                lesson_id=self.lesson.pk,
+                actor=self.student,
+                reason="  ",
+            )
+        self.lesson.start_at = timezone.now() - timedelta(minutes=1)
+        self.lesson.save(update_fields=("start_at",))
+        with self.assertRaisesMessage(LessonDecisionError, "after it starts"):
+            cancel_lesson(
+                lesson_id=self.lesson.pk,
+                actor=self.student,
+                reason="Too late.",
+            )
+        self.lesson.status = Lesson.Status.COMPLETED
+        self.lesson.save(update_fields=("status",))
+        self.lesson.start_at = self.start_at
+        self.lesson.save(update_fields=("start_at",))
+        with self.assertRaisesMessage(LessonDecisionError, "Only requested"):
+            cancel_lesson(
+                lesson_id=self.lesson.pk,
+                actor=self.student,
+                reason="No longer needed.",
+            )
+
+    def test_minor_cannot_cancel_and_only_a_current_parent_can_act_for_them(self):
+        minor = self.create_student(
+            "minor.cancel@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        link = self.link(minor)
+        self.create_badge("IDENTITY", self.start_at.date())
+        self.create_badge("ENHANCED_DBS", self.start_at.date())
+        minor_lesson = create_lesson_request(
+            requesting_user=self.parent,
+            student=minor,
+            tutor=self.tutor,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=self.start_at,
+            duration_minutes=60,
+        )
+        with self.assertRaises(LessonNotFound):
+            cancel_lesson(
+                lesson_id=minor_lesson.pk,
+                actor=minor,
+                reason="Minor cancellation.",
+            )
+        with self.assertRaises(LessonNotFound):
+            cancel_lesson(
+                lesson_id=minor_lesson.pk,
+                actor=self.other_parent,
+                reason="Unlinked parent.",
+            )
+        with self.assertRaises(LessonNotFound):
+            cancel_lesson(
+                lesson_id=minor_lesson.pk,
+                actor=self.student,
+                reason="Another student.",
+            )
+        cancel_lesson(
+            lesson_id=minor_lesson.pk,
+            actor=self.parent,
+            reason="Parent cancellation.",
+        )
+        self.assertEqual(
+            Lesson.objects.get(pk=minor_lesson.pk).status,
+            Lesson.Status.CANCELLED,
+        )
+
+        adult_link = self.link(
+            self.student,
+            status=ParentLink.Status.APPROVED,
+        )
+        adult_link.adult_consent_at = timezone.now()
+        adult_link.save(update_fields=("adult_consent_at",))
+        with self.assertRaises(LessonNotFound):
+            cancel_lesson(
+                lesson_id=self.lesson.pk,
+                actor=self.parent,
+                reason="View-only parent.",
+            )
+        cancel_lesson(
+            lesson_id=self.lesson.pk,
+            actor=self.student,
+            reason="Adult student cancellation.",
+        )
+
+    def test_cancellation_page_requires_post_confirmation_and_reason(self):
+        self.client.force_login(self.student)
+        response = self.client.get(self.cancel_url())
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(self.cancel_url(), {"reason": "No longer free."})
+        self.assertEqual(response.status_code, 200)
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.status, Lesson.Status.CONFIRMED)
+
+        response = self.client.post(
+            self.cancel_url(),
+            {"confirm": "on", "reason": "No longer free."},
+        )
+        self.assertRedirects(
+            response,
+            reverse("bookings:lesson_detail", kwargs={"lesson_id": self.lesson.pk}),
+        )
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.status, Lesson.Status.CANCELLED)
+        repeated_response = self.client.post(
+            self.cancel_url(),
+            {"confirm": "on", "reason": "No longer free."},
+        )
+        self.assertRedirects(
+            repeated_response,
+            reverse("bookings:lesson_detail", kwargs={"lesson_id": self.lesson.pk}),
+        )
+
+    def test_reschedule_accept_updates_only_the_time_and_is_repeat_safe(self):
+        original_price = self.lesson.price_per_hour
+        original_amount = self.lesson.amount
+        original_duration = self.lesson.duration_minutes
+        proposed_start = self.start_at + timedelta(days=1)
+        proposal = self.propose(new_start=proposed_start)
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.start_at, self.start_at)
+        self.assertEqual(proposal.status, RescheduleRequest.Status.PENDING)
+        self.assertEqual(
+            self.propose(new_start=proposed_start).pk,
+            proposal.pk,
+        )
+        with self.assertRaisesMessage(LessonDecisionError, "already a pending"):
+            self.propose(new_start=self.start_at + timedelta(days=2))
+
+        accepted = decide_reschedule_request(
+            reschedule_id=proposal.pk,
+            actor=self.tutor_user,
+            decision="accept",
+        )
+        self.assertEqual(accepted.status, RescheduleRequest.Status.ACCEPTED)
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.start_at, proposed_start)
+        self.assertEqual(self.lesson.price_per_hour, original_price)
+        self.assertEqual(self.lesson.amount, original_amount)
+        self.assertEqual(self.lesson.duration_minutes, original_duration)
+        self.assertEqual(
+            decide_reschedule_request(
+                reschedule_id=proposal.pk,
+                actor=self.tutor_user,
+                decision="accept",
+            ).status,
+            RescheduleRequest.Status.ACCEPTED,
+        )
+
+    def test_reschedule_can_be_declined_or_withdrawn_by_the_proposer(self):
+        proposal = self.propose(new_start=self.start_at + timedelta(days=1))
+        with self.assertRaises(LessonNotFound):
+            decide_reschedule_request(
+                reschedule_id=proposal.pk,
+                actor=self.student,
+                decision="accept",
+            )
+        declined = decide_reschedule_request(
+            reschedule_id=proposal.pk,
+            actor=self.tutor_user,
+            decision="decline",
+        )
+        self.assertEqual(declined.status, RescheduleRequest.Status.DECLINED)
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.start_at, self.start_at)
+
+        tutor_proposal = self.propose(
+            actor=self.tutor_user,
+            new_start=self.start_at + timedelta(days=2),
+        )
+        with self.assertRaises(LessonNotFound):
+            withdraw_reschedule_request(
+                reschedule_id=tutor_proposal.pk,
+                actor=self.student,
+            )
+        withdrawn = withdraw_reschedule_request(
+            reschedule_id=tutor_proposal.pk,
+            actor=self.tutor_user,
+        )
+        self.assertEqual(withdrawn.status, RescheduleRequest.Status.WITHDRAWN)
+        self.assertEqual(
+            withdraw_reschedule_request(
+                reschedule_id=tutor_proposal.pk,
+                actor=self.tutor_user,
+            ).status,
+            RescheduleRequest.Status.WITHDRAWN,
+        )
+
+    def test_linked_parent_can_propose_a_reschedule_for_a_minor(self):
+        minor = self.create_student(
+            "reschedule.parent.minor@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        self.link(minor)
+        self.create_badge("IDENTITY", self.start_at.date() + timedelta(days=2))
+        self.create_badge(
+            "ENHANCED_DBS",
+            self.start_at.date() + timedelta(days=2),
+        )
+        minor_lesson = create_lesson_request(
+            requesting_user=self.parent,
+            student=minor,
+            tutor=self.tutor,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=self.start_at + timedelta(days=1),
+            duration_minutes=60,
+        )
+        accept_lesson_request(
+            lesson_id=minor_lesson.pk,
+            tutor_user=self.tutor_user,
+        )
+        proposal = create_reschedule_request(
+            lesson_id=minor_lesson.pk,
+            actor=self.parent,
+            new_start_at=self.start_at + timedelta(days=2),
+            reason="We need a different time.",
+        )
+        accepted = decide_reschedule_request(
+            reschedule_id=proposal.pk,
+            actor=self.tutor_user,
+            decision="accept",
+        )
+        self.assertEqual(accepted.status, RescheduleRequest.Status.ACCEPTED)
+
+    def test_cancelling_a_lesson_closes_its_pending_reschedule(self):
+        proposal = self.propose(new_start=self.start_at + timedelta(days=1))
+        cancel_lesson(
+            lesson_id=self.lesson.pk,
+            actor=self.student,
+            reason="I need to cancel.",
+        )
+        proposal.refresh_from_db()
+        self.assertEqual(proposal.status, RescheduleRequest.Status.CANCELLED)
+
+    def test_reschedule_rechecks_overlaps_at_the_proposed_time(self):
+        proposed_start = self.start_at + timedelta(days=2)
+        proposal = self.propose(new_start=proposed_start)
+        other_student = self.create_student(
+            "new.overlap.student@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=20 * 365),
+        )
+        other_lesson = create_lesson_request(
+            requesting_user=other_student,
+            student=other_student,
+            tutor=self.tutor,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=proposed_start + timedelta(minutes=30),
+            duration_minutes=60,
+        )
+        accept_lesson_request(
+            lesson_id=other_lesson.pk,
+            tutor_user=self.tutor_user,
+        )
+        with self.assertRaisesMessage(LessonDecisionError, "overlaps"):
+            decide_reschedule_request(
+                reschedule_id=proposal.pk,
+                actor=self.tutor_user,
+                decision="accept",
+            )
+        self.lesson.refresh_from_db()
+        self.assertEqual(self.lesson.start_at, self.start_at)
+
+    def test_reschedule_rechecks_availability_and_dbs_expiry(self):
+        proposed_start = self.start_after(3, hour=15)
+        proposal = self.propose(new_start=proposed_start)
+        AvailabilitySlot.objects.create(
+            tutor=self.tutor,
+            day=proposed_start.weekday(),
+            period=AvailabilityPeriod.MORNING,
+        )
+        with self.assertRaisesMessage(LessonDecisionError, "not available"):
+            decide_reschedule_request(
+                reschedule_id=proposal.pk,
+                actor=self.tutor_user,
+                decision="accept",
+            )
+        AvailabilitySlot.objects.filter(tutor=self.tutor).delete()
+
+        minor = self.create_student(
+            "reschedule.dbs.minor@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        self.link(minor)
+        future_start = self.start_after(4)
+        self.create_badge("IDENTITY", future_start.date())
+        self.create_badge("ENHANCED_DBS", future_start.date())
+        minor_lesson = create_lesson_request(
+            requesting_user=self.parent,
+            student=minor,
+            tutor=self.tutor,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=self.start_at + timedelta(days=1),
+            duration_minutes=60,
+        )
+        accept_lesson_request(
+            lesson_id=minor_lesson.pk,
+            tutor_user=self.tutor_user,
+        )
+        dbs_proposal = create_reschedule_request(
+            lesson_id=minor_lesson.pk,
+            actor=self.parent,
+            new_start_at=future_start,
+            reason="Please change the time.",
+        )
+        dbs = TutorBadge.objects.get(
+            tutor=self.tutor,
+            badge_type__code="ENHANCED_DBS",
+        )
+        dbs.expires_on = future_start.date() - timedelta(days=1)
+        dbs.save(update_fields=("expires_on",))
+        with self.assertRaisesMessage(LessonDecisionError, "safeguarding"):
+            decide_reschedule_request(
+                reschedule_id=dbs_proposal.pk,
+                actor=self.tutor_user,
+                decision="accept",
+            )
+
+    def test_rescheduling_requires_notice_and_cancelled_statuses_are_refused(self):
+        self.lesson.start_at = timezone.now() + timedelta(hours=12)
+        self.lesson.save(update_fields=("start_at",))
+        with override_settings(LESSON_NOTICE_PERIOD_HOURS=24):
+            with self.assertRaisesMessage(LessonDecisionError, "at least"):
+                self.propose(new_start=self.start_at + timedelta(days=1))
+        self.lesson.status = Lesson.Status.CANCELLED
+        self.lesson.save(update_fields=("status",))
+        with self.assertRaisesMessage(LessonDecisionError, "Only confirmed"):
+            self.propose(new_start=self.start_at + timedelta(days=1))
+
+    def test_badge_revocation_cancels_only_minor_future_lessons_and_emails_neutrally(self):
+        identity_type = BadgeType.objects.get(code="IDENTITY")
+        dbs_type = BadgeType.objects.get(code="ENHANCED_DBS")
+        future_date = self.start_at.date() + timedelta(days=2)
+        identity = TutorBadge.objects.create(
+            tutor=self.tutor,
+            badge_type=identity_type,
+            status=TutorBadge.Status.APPROVED,
+            expires_on=future_date + timedelta(days=30),
+        )
+        TutorBadge.objects.create(
+            tutor=self.tutor,
+            badge_type=dbs_type,
+            status=TutorBadge.Status.APPROVED,
+            expires_on=future_date + timedelta(days=30),
+        )
+        minor_students = [
+            self.create_student(
+                f"badge.loss.minor{index}@example.com",
+                date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+            )
+            for index in (1, 2)
+        ]
+        minor_lessons = []
+        for index, minor in enumerate(minor_students):
+            self.link(minor)
+            minor_start = self.start_after(4 + index)
+            minor_lesson = create_lesson_request(
+                requesting_user=self.parent,
+                student=minor,
+                tutor=self.tutor,
+                subject=self.subject,
+                level=TeachingLevel.GCSE,
+                start_at=minor_start,
+                duration_minutes=60,
+            )
+            if index == 1:
+                accept_lesson_request(
+                    lesson_id=minor_lesson.pk,
+                    tutor_user=self.tutor_user,
+                )
+                create_reschedule_request(
+                    lesson_id=minor_lesson.pk,
+                    actor=self.parent,
+                    new_start_at=self.start_after(7),
+                    reason="Please move this lesson.",
+                )
+            minor_lessons.append(minor_lesson)
+
+        adult_lesson = self.lesson
+        reviewer = User.objects.create_user(
+            email="lesson.badge.reviewer@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        reviewer.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="tutors",
+                codename="review_badges",
+            )
+        )
+        self.client.force_login(reviewer)
+        expire_url = reverse(
+            "admin:tutors_tutorbadge_expire",
+            args=(identity.pk,),
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                expire_url,
+                {"confirm": "on", "reason": "Revoked by tutor."},
+            )
+        self.assertEqual(response.status_code, 302)
+        for minor_lesson in minor_lessons:
+            minor_lesson.refresh_from_db()
+            self.assertEqual(minor_lesson.status, Lesson.Status.CANCELLED)
+            self.assertTrue(minor_lesson.is_system_cancellation)
+            self.assertEqual(
+                minor_lesson.cancellation_reason,
+                "This lesson can no longer go ahead and has been cancelled.",
+            )
+        adult_lesson.refresh_from_db()
+        self.assertEqual(adult_lesson.status, Lesson.Status.CONFIRMED)
+        proposal = RescheduleRequest.objects.get(lesson=minor_lessons[1])
+        self.assertEqual(proposal.status, RescheduleRequest.Status.CANCELLED)
+        self.assertEqual(len(mail.outbox), 2)
+        for message in mail.outbox:
+            self.assertCountEqual(
+                message.to,
+                [self.tutor_user.email, self.parent.email],
+            )
+            self.assertNotIn("DBS", message.body)
+            self.assertNotIn("identity", message.body.lower())
+            self.assertNotIn("check", message.body.lower())

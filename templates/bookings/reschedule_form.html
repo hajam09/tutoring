@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}Propose a new lesson time | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Propose a new lesson time</h1>
+    <p>
+        Current time:
+        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
+        The lesson remains at this time unless the other person accepts.
+    </p>
+    <p>
+        Rescheduling requires at least {{ notice_hours|floatformat:0 }} hours' notice.
+        The agreed duration and price will not change.
+    </p>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}
+            <div class="text-danger">{{ error }}</div>
+        {% endfor %}
+        <div>
+            <label class="form-label" for="{{ form.new_start_at.id_for_label }}">
+                {{ form.new_start_at.label }}
+            </label>
+            {{ form.new_start_at }}
+            {% for error in form.new_start_at.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div>
+            <label class="form-label" for="{{ form.reason.id_for_label }}">
+                {{ form.reason.label }}
+            </label>
+            {{ form.reason }}
+            {% for error in form.reason.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div>
+            {{ form.confirm }}
+            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                I confirm this reschedule proposal.
+            </label>
+            {% for error in form.confirm.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" type="submit">Send proposal</button>
+            <a class="btn btn-outline-secondary"
+               href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                Go back
+            </a>
+        </div>
+    </form>
+{% endblock %}

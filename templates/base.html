@@ -21,6 +21,9 @@
                         <a href="{% url 'tutors:my_badges' %}">My badges</a>
                         <a href="{% url 'bookings:lesson_requests' %}">Lesson requests</a>
                     {% endif %}
+                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
+                        <a href="{% url 'bookings:my_lessons' %}">My lessons</a>
+                    {% endif %}
                     <a href="{% url 'tutors:my_favourites' %}">My favourites</a>
                     <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
                     <a href="{% url 'accounts:password_change' %}">Change password</a>

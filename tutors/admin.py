@@ -235,6 +235,17 @@ class TutorBadgeAdmin(admin.ModelAdmin):
             reason=reason,
             details=details,
         )
+        if (
+            target_status
+            in {TutorBadge.Status.REJECTED, TutorBadge.Status.EXPIRED}
+            and application.badge_type.code in {"IDENTITY", "ENHANCED_DBS"}
+        ):
+            from bookings.services import cancel_future_lessons_after_badge_loss
+
+            cancel_future_lessons_after_badge_loss(
+                application.tutor,
+                application.badge_type.code,
+            )
 
     def _render_review(self, request, application, target_status, form):
         action_label = {

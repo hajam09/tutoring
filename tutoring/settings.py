@@ -115,6 +115,7 @@ TIME_ZONE = "Europe/London"
 USE_I18N = True
 
 USE_TZ = True
+LESSON_NOTICE_PERIOD_HOURS = 24
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]

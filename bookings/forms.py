@@ -129,3 +129,38 @@ class LessonDecisionForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3}),
         label="Reason for declining (optional)",
     )
+
+
+class ActionConfirmationForm(forms.Form):
+    confirm = forms.BooleanField(
+        required=True,
+        label="I confirm this action",
+    )
+
+
+class LessonCancellationForm(ActionConfirmationForm):
+    reason = forms.CharField(
+        required=True,
+        max_length=500,
+        strip=True,
+        validators=[validate_public_tutor_text],
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label="Reason for cancellation",
+    )
+
+
+class RescheduleRequestForm(ActionConfirmationForm):
+    new_start_at = UKLocalDateTimeField(label="Proposed UK date and time")
+    reason = forms.CharField(
+        required=True,
+        max_length=500,
+        strip=True,
+        validators=[validate_public_tutor_text],
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label="Reason for rescheduling",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("new_start_at", "reason"):
+            self.fields[name].widget.attrs["class"] = "form-control"

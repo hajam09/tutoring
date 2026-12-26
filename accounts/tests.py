@@ -1228,7 +1228,12 @@ URL_ACCESS_TABLE = {
     "bookings:request_lesson": "lesson_request",
     "bookings:lesson_detail": "lesson_detail",
     "bookings:lesson_requests": User.Role.TUTOR,
-    "bookings:respond_to_lesson": "lesson_action",,
+    "bookings:respond_to_lesson": "lesson_action",
+    "bookings:my_lessons": "lesson_my",
+    "bookings:cancel_lesson": "lesson_participant_action",
+    "bookings:reschedule_lesson": "lesson_participant_action",
+    "bookings:decide_reschedule": "lesson_participant_action",
+    "bookings:withdraw_reschedule": "lesson_participant_action",
 }
 
 
@@ -1379,6 +1384,13 @@ class TableDrivenPermissionsTests(TestCase):
                 "lesson_id": 999999,
                 "decision": "accept",
             },
+            "bookings:cancel_lesson": {"lesson_id": 999999},
+            "bookings:reschedule_lesson": {"lesson_id": 999999},
+            "bookings:decide_reschedule": {
+                "reschedule_id": 999999,
+                "decision": "accept",
+            },
+            "bookings:withdraw_reschedule": {"reschedule_id": 999999},
             "tutors:toggle_favourite": {
                 "tutor_id": self.users["tutor"].tutor_profile.pk,
             },
@@ -1519,6 +1531,22 @@ class TableDrivenPermissionsTests(TestCase):
                         self.assertEqual(response.status_code, 404)
                     elif policy == "lesson_action":
                         expected_status = 404 if user_kind == "tutor" else 403
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "lesson_participant_action":
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "lesson_my":
+                        expected_status = (
+                            200
+                            if user_kind
+                            in {
+                                "unverified",
+                                "unverified_parent",
+                                "tutor",
+                                "student",
+                                "parent",
+                            }
+                            else 403
+                        )
                         self.assertEqual(response.status_code, expected_status)
                     elif (
                         route_name

@@ -5,6 +5,7 @@ from . import views
 app_name = "bookings"
 
 urlpatterns = [
+    path("mine/", views.my_lessons, name="my_lessons"),
     path("requests/", views.lesson_requests, name="lesson_requests"),
     path(
         "requests/<int:lesson_id>/<str:decision>/",
@@ -15,6 +16,26 @@ urlpatterns = [
         "request/<uuid:tutor_public_id>/",
         views.request_lesson,
         name="request_lesson",
+    ),
+    path(
+        "<int:lesson_id>/cancel/",
+        views.cancel_lesson_view,
+        name="cancel_lesson",
+    ),
+    path(
+        "<int:lesson_id>/reschedule/",
+        views.reschedule_lesson_view,
+        name="reschedule_lesson",
+    ),
+    path(
+        "reschedules/<int:reschedule_id>/<str:decision>/",
+        views.decide_reschedule_view,
+        name="decide_reschedule",
+    ),
+    path(
+        "reschedules/<int:reschedule_id>/withdraw/",
+        views.withdraw_reschedule_view,
+        name="withdraw_reschedule",
     ),
     path(
         "<int:lesson_id>/",

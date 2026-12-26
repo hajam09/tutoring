@@ -2,8 +2,10 @@ from datetime import date, datetime, time, timedelta, timezone as datetime_timez
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.mail import EmailMessage
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -17,16 +19,20 @@ from tutors.models import (
     AvailabilitySlot,
     SubjectOffered,
     TutorProfile,
+    TutorBadge,
+    validate_public_tutor_text,
 )
-from tutors.models import validate_public_tutor_text
-from tutors.services import has_valid_badge
+from tutors.services import has_valid_badge, valid_badges_queryset
 
-from .models import Lesson
+from .models import Lesson, RescheduleRequest
 
 User = get_user_model()
 UK_TIME_ZONE = ZoneInfo("Europe/London")
 MAX_REQUEST_DAYS_AHEAD = 90
 MAX_PENDING_REQUESTS = 10
+SYSTEM_CANCELLATION_REASON = (
+    "This lesson can no longer go ahead and has been cancelled."
+)
 AVAILABLE_PERIOD_TIMES = {
     period: tuple(
         time.fromisoformat(clock)
@@ -143,6 +149,75 @@ def _validate_safeguarding(tutor, student, lesson_date):
                 )
 
 
+def lesson_notice_period():
+    return timedelta(
+        hours=getattr(settings, "LESSON_NOTICE_PERIOD_HOURS", 24),
+    )
+
+
+def _validate_lesson_start(start_at, duration_minutes):
+    if duration_minutes not in (30, 60, 90, 120, 150, 180):
+        raise LessonRequestError(
+            "Choose a duration from 30 to 180 minutes in 30-minute steps."
+        )
+
+    start_local = _as_uk_datetime(start_at)
+    now_uk = timezone.now().astimezone(UK_TIME_ZONE)
+    if start_local <= now_uk:
+        raise LessonRequestError("The lesson must be in the future.")
+    if start_local > now_uk + timedelta(days=MAX_REQUEST_DAYS_AHEAD):
+        raise LessonRequestError(
+            "Lessons can be requested no more than 90 days ahead."
+        )
+
+    end_local = start_local + timedelta(minutes=duration_minutes)
+    if (
+        start_local.date() != end_local.date()
+        or start_local.time().replace(tzinfo=None) < time(6)
+        or end_local.time().replace(tzinfo=None) > time(21)
+    ):
+        raise LessonRequestError(
+            "Lessons must take place between 06:00 and 21:00 UK time."
+        )
+    return start_local
+
+
+def _validate_availability(tutor, start_local, duration_minutes):
+    existing_slots = list(
+        AvailabilitySlot.objects.filter(tutor=tutor).values_list(
+            "day",
+            "period",
+        )
+    )
+    if not existing_slots:
+        return
+
+    available_slots = set(existing_slots)
+    weekday = start_local.weekday()
+    if any(
+        (weekday, period) not in available_slots
+        for period in _periods_overlapped(start_local, duration_minutes)
+    ):
+        raise LessonRequestError(
+            "The tutor is not available for the full lesson period."
+        )
+
+
+def _validate_reason(reason, label):
+    reason = (reason or "").strip()
+    if not reason:
+        raise LessonDecisionError(f"{label} is required.")
+    if len(reason) > 500:
+        raise LessonDecisionError(f"{label} cannot exceed 500 characters.")
+    try:
+        validate_public_tutor_text(reason)
+    except ValidationError as error:
+        raise LessonDecisionError(
+            "Do not include email addresses, phone numbers or links."
+        ) from error
+    return reason
+
+
 def create_lesson_request(
     *,
     requesting_user,
@@ -157,31 +232,7 @@ def create_lesson_request(
         with transaction.atomic():
             locked_student = User.objects.select_for_update().get(pk=student.pk)
             _validate_requester(requesting_user, locked_student)
-
-            if duration_minutes not in (30, 60, 90, 120, 150, 180):
-                raise LessonRequestError(
-                    "Choose a duration from 30 to 180 minutes in 30-minute steps."
-                )
-
-            start_local = _as_uk_datetime(start_at)
-            now = timezone.now()
-            now_uk = now.astimezone(UK_TIME_ZONE)
-            if start_local <= now_uk:
-                raise LessonRequestError("The lesson must be in the future.")
-            if start_local > now_uk + timedelta(days=MAX_REQUEST_DAYS_AHEAD):
-                raise LessonRequestError(
-                    "Lessons can be requested no more than 90 days ahead."
-                )
-
-            end_local = start_local + timedelta(minutes=duration_minutes)
-            if (
-                start_local.date() != end_local.date()
-                or start_local.time().replace(tzinfo=None) < time(6)
-                or end_local.time().replace(tzinfo=None) > time(21)
-            ):
-                raise LessonRequestError(
-                    "Lessons must take place between 06:00 and 21:00 UK time."
-                )
+            start_local = _validate_lesson_start(start_at, duration_minutes)
 
             tutor = (
                 TutorProfile.objects.publicly_visible()
@@ -204,26 +255,7 @@ def create_lesson_request(
 
             lesson_date = start_local.date()
             _validate_safeguarding(tutor, locked_student, lesson_date)
-
-            existing_slots = list(
-                AvailabilitySlot.objects.filter(tutor=tutor).values_list(
-                    "day",
-                    "period",
-                )
-            )
-            if existing_slots:
-                available_slots = set(existing_slots)
-                weekday = start_local.weekday()
-                if any(
-                    (weekday, period) not in available_slots
-                    for period in _periods_overlapped(
-                        start_local,
-                        duration_minutes,
-                    )
-                ):
-                    raise LessonRequestError(
-                        "The tutor is not available for the full lesson period."
-                    )
+            _validate_availability(tutor, start_local, duration_minutes)
 
             if Lesson.objects.filter(
                 student=locked_student,
@@ -293,9 +325,16 @@ def _check_lesson_owner(lesson, tutor_user):
         raise LessonNotFound
 
 
-def _validate_lesson_can_be_confirmed(tutor, student, booked_by, lesson):
+def _validate_lesson_can_be_confirmed(
+    tutor,
+    student,
+    booked_by,
+    lesson,
+    start_at=None,
+):
     now = timezone.now()
-    if lesson.start_at <= now:
+    start_at = start_at or lesson.start_at
+    if start_at <= now:
         raise LessonDecisionError(
             "This request has expired because its start time passed."
         )
@@ -313,6 +352,14 @@ def _validate_lesson_can_be_confirmed(tutor, student, booked_by, lesson):
     if not TutorProfile.objects.publicly_visible().filter(pk=tutor.pk).exists():
         raise LessonDecisionError("This tutor profile is no longer publicly visible.")
 
+    try:
+        start_local = _validate_lesson_start(
+            start_at,
+            lesson.duration_minutes,
+        )
+    except LessonRequestError as error:
+        raise LessonDecisionError(str(error)) from error
+
     if booked_by.role == User.Role.PARENT:
         ParentLink.objects.select_for_update().filter(
             student=student,
@@ -326,19 +373,37 @@ def _validate_lesson_can_be_confirmed(tutor, student, booked_by, lesson):
             "The original booker is no longer allowed to book for this student."
         ) from error
 
-    lesson_date = lesson.start_at.astimezone(UK_TIME_ZONE).date()
+    if not SubjectOffered.objects.filter(
+        tutor=tutor,
+        subject=lesson.subject,
+        level=lesson.level,
+    ).exists():
+        raise LessonDecisionError(
+            "This tutor no longer offers this subject at this level."
+        )
+
+    lesson_date = start_local.date()
     try:
         _validate_safeguarding(tutor, student, lesson_date)
     except LessonRequestError as error:
         raise LessonDecisionError(str(error)) from error
 
+    try:
+        _validate_availability(
+            tutor,
+            start_local,
+            lesson.duration_minutes,
+        )
+    except LessonRequestError as error:
+        raise LessonDecisionError(str(error)) from error
+
+    lesson_end = start_at + timedelta(minutes=lesson.duration_minutes)
     overlapping = (
         Lesson.objects.filter(status=Lesson.Status.CONFIRMED)
         .exclude(pk=lesson.pk)
         .filter(
-            start_at__lt=lesson.start_at
-            + timedelta(minutes=lesson.duration_minutes),
-            start_at__gte=lesson.start_at - timedelta(minutes=180),
+            start_at__lt=lesson_end,
+            start_at__gte=start_at - timedelta(minutes=180),
         )
         .filter(Q(tutor_id=tutor.pk) | Q(student_id=student.pk))
     )
@@ -348,8 +413,8 @@ def _validate_lesson_can_be_confirmed(tutor, student, booked_by, lesson):
         )
         if (
             confirmed.start_at
-            < lesson.start_at + timedelta(minutes=lesson.duration_minutes)
-            and confirmed_end > lesson.start_at
+            < lesson_end
+            and confirmed_end > start_at
         ):
             raise LessonDecisionError(
                 "This lesson overlaps another confirmed lesson."
@@ -416,3 +481,428 @@ def decline_lesson_request(*, lesson_id, tutor_user, reason=""):
             ),
         )
         return lesson
+
+
+def _participant_lesson_snapshot(lesson_id):
+    lesson = (
+        Lesson.objects.select_related("tutor", "student")
+        .filter(pk=lesson_id)
+        .first()
+    )
+    if lesson is None:
+        raise LessonNotFound
+    return lesson
+
+
+def get_lesson_actor_side(lesson, actor):
+    if not actor.is_authenticated or not actor.is_active:
+        return None
+    if (
+        actor.pk == lesson.tutor.user_id
+        and actor.role == User.Role.TUTOR
+    ):
+        return "tutor"
+
+    student = lesson.student
+    student_profile = student.student_profile
+    if (
+        actor.pk == student.pk
+        and actor.role == User.Role.STUDENT
+        and not student_profile.is_minor
+        and can_interact(actor)
+    ):
+        return "student"
+    if (
+        actor.role == User.Role.PARENT
+        and student_profile.is_minor
+        and get_approved_children(actor).filter(pk=student.pk).exists()
+    ):
+        return "student"
+    return None
+
+
+def _load_locked_lesson(lesson_id):
+    snapshot = _participant_lesson_snapshot(lesson_id)
+    return _lock_lesson_participants(snapshot)
+
+
+def _close_pending_reschedules(lesson, actor=None, when=None):
+    when = when or timezone.now()
+    pending = RescheduleRequest.objects.select_for_update().filter(
+        lesson=lesson,
+        status=RescheduleRequest.Status.PENDING,
+    )
+    pending.update(
+        status=RescheduleRequest.Status.CANCELLED,
+        responded_by=actor,
+        responded_at=when,
+        updated_at=when,
+    )
+
+
+def cancel_lesson(*, lesson_id, actor, reason):
+    with transaction.atomic():
+        tutor, student_profile, lesson = _load_locked_lesson(lesson_id)
+        if get_lesson_actor_side(lesson, actor) is None:
+            raise LessonNotFound
+
+        if lesson.status == Lesson.Status.CANCELLED:
+            if lesson.cancelled_by_id == actor.pk or lesson.is_system_cancellation:
+                return lesson
+            raise LessonDecisionError("This lesson has already been cancelled.")
+        if lesson.status not in {
+            Lesson.Status.REQUESTED,
+            Lesson.Status.CONFIRMED,
+        }:
+            raise LessonDecisionError(
+                "Only requested or confirmed lessons can be cancelled."
+            )
+
+        now = timezone.now()
+        if lesson.start_at <= now:
+            raise LessonDecisionError("A lesson cannot be cancelled after it starts.")
+        reason = _validate_reason(reason, "A cancellation reason")
+        lesson.status = Lesson.Status.CANCELLED
+        lesson.cancelled_by = actor
+        lesson.cancelled_at = now
+        lesson.cancellation_reason = reason
+        lesson.cancellation_is_late = (
+            lesson.start_at - now < lesson_notice_period()
+        )
+        lesson.is_system_cancellation = False
+        lesson.save(
+            update_fields=(
+                "status",
+                "cancelled_by",
+                "cancelled_at",
+                "cancellation_reason",
+                "cancellation_is_late",
+                "is_system_cancellation",
+                "updated_at",
+            ),
+        )
+        _close_pending_reschedules(lesson, actor=actor, when=now)
+        return lesson
+
+
+def _reschedule_snapshot(reschedule_id):
+    proposal = (
+        RescheduleRequest.objects.select_related(
+            "lesson__tutor",
+            "lesson__student",
+        )
+        .filter(pk=reschedule_id)
+        .first()
+    )
+    if proposal is None:
+        raise LessonNotFound
+    return proposal
+
+
+def _load_locked_reschedule(reschedule_id):
+    snapshot = _reschedule_snapshot(reschedule_id)
+    tutor, student_profile, lesson = _lock_lesson_participants(
+        snapshot.lesson,
+    )
+    proposal = (
+        RescheduleRequest.objects.select_for_update(of=("self",))
+        .select_related("proposed_by")
+        .get(pk=snapshot.pk)
+    )
+    return tutor, student_profile, lesson, proposal
+
+
+def _reschedule_proposer_side(lesson, proposal):
+    if (
+        proposal.proposed_by_id == lesson.tutor.user_id
+        and proposal.proposed_by.role == User.Role.TUTOR
+    ):
+        return "tutor"
+    if proposal.proposed_by_id == lesson.student_id:
+        return "student"
+    if proposal.proposed_by.role == User.Role.PARENT:
+        return "student"
+    raise LessonNotFound
+
+
+def create_reschedule_request(
+    *,
+    lesson_id,
+    actor,
+    new_start_at,
+    reason,
+):
+    with transaction.atomic():
+        tutor, student_profile, lesson = _load_locked_lesson(lesson_id)
+        actor_side = get_lesson_actor_side(lesson, actor)
+        if actor_side is None:
+            raise LessonNotFound
+        if lesson.status != Lesson.Status.CONFIRMED:
+            raise LessonDecisionError(
+                "Only confirmed lessons can be rescheduled."
+            )
+
+        reason = _validate_reason(reason, "A reschedule reason")
+        try:
+            new_start_local = _as_uk_datetime(new_start_at)
+        except LessonRequestError as error:
+            raise LessonDecisionError(str(error)) from error
+        if new_start_local == lesson.start_at.astimezone(UK_TIME_ZONE):
+            raise LessonDecisionError(
+                "Choose a different time from the current lesson time."
+            )
+
+        pending = (
+            RescheduleRequest.objects.select_for_update()
+            .filter(
+                lesson=lesson,
+                status=RescheduleRequest.Status.PENDING,
+            )
+            .first()
+        )
+        if pending is not None:
+            if (
+                pending.proposed_by_id == actor.pk
+                and pending.new_start_at == new_start_local
+                and pending.reason == reason
+            ):
+                return pending
+            raise LessonDecisionError(
+                "There is already a pending reschedule request for this lesson."
+            )
+
+        now = timezone.now()
+        if lesson.start_at - now < lesson_notice_period():
+            raise LessonDecisionError(
+                "A reschedule must be proposed at least "
+                f"{lesson_notice_period().total_seconds() / 3600:g} hours "
+                "before the lesson."
+            )
+        try:
+            new_start_local = _validate_lesson_start(
+                new_start_local,
+                lesson.duration_minutes,
+            )
+        except LessonRequestError as error:
+            raise LessonDecisionError(str(error)) from error
+
+        student = student_profile.user
+        _validate_lesson_can_be_confirmed(
+            tutor,
+            student,
+            lesson.booked_by,
+            lesson,
+            start_at=new_start_local,
+        )
+        return RescheduleRequest.objects.create(
+            lesson=lesson,
+            new_start_at=new_start_local,
+            reason=reason,
+            proposed_by=actor,
+            status=RescheduleRequest.Status.PENDING,
+        )
+
+
+def decide_reschedule_request(*, reschedule_id, actor, decision):
+    if decision not in {"accept", "decline"}:
+        raise LessonDecisionError("Choose accept or decline.")
+
+    with transaction.atomic():
+        tutor, student_profile, lesson, proposal = _load_locked_reschedule(
+            reschedule_id,
+        )
+        actor_side = get_lesson_actor_side(lesson, actor)
+        if actor_side is None:
+            raise LessonNotFound
+        proposer_side = _reschedule_proposer_side(lesson, proposal)
+        if actor_side == proposer_side:
+            raise LessonNotFound
+
+        target_status = (
+            RescheduleRequest.Status.ACCEPTED
+            if decision == "accept"
+            else RescheduleRequest.Status.DECLINED
+        )
+        if (
+            proposal.status == target_status
+            and proposal.responded_by_id == actor.pk
+        ):
+            return proposal
+        if proposal.status != RescheduleRequest.Status.PENDING:
+            raise LessonDecisionError(
+                "This reschedule request is no longer pending."
+            )
+        if lesson.status != Lesson.Status.CONFIRMED:
+            raise LessonDecisionError(
+                "Only confirmed lessons can be rescheduled."
+            )
+
+        now = timezone.now()
+        if decision == "accept":
+            if lesson.start_at - now < lesson_notice_period():
+                raise LessonDecisionError(
+                    "The notice period for this reschedule has passed."
+                )
+            if get_lesson_actor_side(lesson, proposal.proposed_by) is None:
+                raise LessonDecisionError(
+                    "The person who proposed this reschedule is no longer "
+                    "allowed to act for the student."
+                )
+            _validate_lesson_can_be_confirmed(
+                tutor,
+                student_profile.user,
+                lesson.booked_by,
+                lesson,
+                start_at=proposal.new_start_at,
+            )
+            lesson.start_at = proposal.new_start_at
+            lesson.save(update_fields=("start_at", "updated_at"))
+
+        proposal.status = target_status
+        proposal.responded_by = actor
+        proposal.responded_at = now
+        proposal.save(
+            update_fields=(
+                "status",
+                "responded_by",
+                "responded_at",
+                "updated_at",
+            ),
+        )
+        return proposal
+
+
+def withdraw_reschedule_request(*, reschedule_id, actor):
+    with transaction.atomic():
+        _, _, lesson, proposal = _load_locked_reschedule(reschedule_id)
+        if get_lesson_actor_side(lesson, actor) is None:
+            raise LessonNotFound
+        if proposal.proposed_by_id != actor.pk:
+            raise LessonNotFound
+        if proposal.status == RescheduleRequest.Status.WITHDRAWN:
+            return proposal
+        if proposal.status != RescheduleRequest.Status.PENDING:
+            raise LessonDecisionError(
+                "Only a pending reschedule request can be withdrawn."
+            )
+        now = timezone.now()
+        proposal.status = RescheduleRequest.Status.WITHDRAWN
+        proposal.responded_by = actor
+        proposal.responded_at = now
+        proposal.save(
+            update_fields=(
+                "status",
+                "responded_by",
+                "responded_at",
+                "updated_at",
+            ),
+        )
+        return proposal
+
+
+def _send_safeguarding_cancellation_email(recipients):
+    message = EmailMessage(
+        subject="Lesson booking update",
+        body=(
+            "A future lesson has been cancelled and will not take place at "
+            "the scheduled time. Please use your tutoring account to review "
+            "the booking and discuss next steps."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=recipients,
+    )
+    if message.send(fail_silently=False) != 1:
+        raise RuntimeError("The lesson cancellation email could not be sent.")
+
+
+def cancel_future_lessons_after_badge_loss(tutor, badge_code):
+    if badge_code not in {"IDENTITY", "ENHANCED_DBS"}:
+        return 0
+
+    cancelled_count = 0
+    now = timezone.now()
+    with transaction.atomic():
+        tutor = TutorProfile.objects.select_for_update(of=("self",)).get(
+            pk=tutor.pk,
+        )
+        candidate_lessons = Lesson.objects.filter(
+            tutor=tutor,
+            status__in=(Lesson.Status.REQUESTED, Lesson.Status.CONFIRMED),
+            start_at__gt=now,
+        )
+        student_ids = sorted(
+            set(candidate_lessons.values_list("student_id", flat=True))
+        )
+        list(
+            StudentProfile.objects.select_for_update(of=("self",))
+            .filter(user_id__in=student_ids)
+            .order_by("user_id")
+        )
+        lessons = list(
+            candidate_lessons.select_for_update(of=("self",))
+            .select_related(
+                "student__student_profile",
+                "booked_by",
+                "subject",
+            )
+            .order_by("pk")
+        )
+        badges = list(
+            valid_badges_queryset()
+            .filter(
+                tutor=tutor,
+                badge_type__code__in=("IDENTITY", "ENHANCED_DBS"),
+            )
+            .values_list("badge_type__code", "expires_on")
+        )
+        for lesson in lessons:
+            lesson_date = lesson.start_at.astimezone(UK_TIME_ZONE).date()
+            if not is_minor_on_date(lesson.student, lesson_date):
+                continue
+            date_valid_codes = {
+                code
+                for code, expires_on in badges
+                if expires_on is None or expires_on >= lesson_date
+            }
+            if {"IDENTITY", "ENHANCED_DBS"}.issubset(date_valid_codes):
+                continue
+
+            lesson.status = Lesson.Status.CANCELLED
+            lesson.cancelled_by = None
+            lesson.cancelled_at = now
+            lesson.cancellation_reason = SYSTEM_CANCELLATION_REASON
+            lesson.cancellation_is_late = (
+                lesson.start_at - now < lesson_notice_period()
+            )
+            lesson.is_system_cancellation = True
+            lesson.save(
+                update_fields=(
+                    "status",
+                    "cancelled_by",
+                    "cancelled_at",
+                    "cancellation_reason",
+                    "cancellation_is_late",
+                    "is_system_cancellation",
+                    "updated_at",
+                ),
+            )
+            _close_pending_reschedules(lesson, when=now)
+            recipients = {lesson.tutor.user.email}
+            if lesson.booked_by.role == User.Role.PARENT:
+                recipients.add(lesson.booked_by.email)
+            else:
+                link = (
+                    ParentLink.objects.select_related("parent")
+                    .filter(student=lesson.student)
+                    .order_by("-requested_at")
+                    .first()
+                )
+                if link is not None:
+                    recipients.add(link.parent.email)
+            transaction.on_commit(
+                lambda recipient_list=sorted(recipients): (
+                    _send_safeguarding_cancellation_email(recipient_list)
+                )
+            )
+            cancelled_count += 1
+    return cancelled_count
