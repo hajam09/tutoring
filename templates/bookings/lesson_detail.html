@@ -144,4 +144,15 @@
     <a href="{% url 'tutors:public_profile' lesson.tutor.public_id %}">
         Return to tutor profile
     </a>
+    <p class="mt-3">
+        {% if request.user.pk == lesson.tutor.user_id %}
+            <a href="{% url 'community:report_person' lesson.student_id %}">
+                Report this student
+            </a>
+        {% else %}
+            <a href="{% url 'community:report_person' lesson.tutor.user_id %}">
+                Report this person
+            </a>
+        {% endif %}
+    </p>
 {% endblock %}

@@ -549,6 +549,18 @@ def record_lesson_outcome(
                 "Only an ended confirmed lesson can receive an outcome."
             )
 
+        if (
+            lesson.status == Lesson.Status.COMPLETED
+            and status != Lesson.Status.COMPLETED
+        ):
+            from payments.models import PaymentEntry
+            from payments.services import payment_status
+
+            if payment_status(lesson) == PaymentEntry.Status.PAID:
+                raise LessonDecisionError(
+                    "A paid lesson cannot be changed from completed."
+                )
+
         lesson.status = status
         if status == Lesson.Status.COMPLETED:
             lesson.progress_notes = progress_notes
@@ -907,6 +919,82 @@ def _send_safeguarding_cancellation_email(recipients):
         raise RuntimeError("The lesson cancellation email could not be sent.")
 
 
+def _system_cancel_lesson(lesson, now, *, notify_student=False):
+    lesson.status = Lesson.Status.CANCELLED
+    lesson.cancelled_by = None
+    lesson.cancelled_at = now
+    lesson.cancellation_reason = SYSTEM_CANCELLATION_REASON
+    lesson.cancellation_is_late = (
+        lesson.start_at - now < lesson_notice_period()
+    )
+    lesson.is_system_cancellation = True
+    lesson.save(
+        update_fields=(
+            "status",
+            "cancelled_by",
+            "cancelled_at",
+            "cancellation_reason",
+            "cancellation_is_late",
+            "is_system_cancellation",
+            "updated_at",
+        ),
+    )
+    _close_pending_reschedules(lesson, when=now)
+    recipients = {lesson.tutor.user.email}
+    if lesson.booked_by.role == User.Role.PARENT:
+        recipients.add(lesson.booked_by.email)
+    else:
+        link = (
+            ParentLink.objects.select_related("parent")
+            .filter(
+                student=lesson.student,
+                status=ParentLink.Status.APPROVED,
+                parent__is_active=True,
+                parent__email_verified_at__isnull=False,
+            )
+            .order_by("-requested_at")
+            .first()
+        )
+        if link is not None:
+            recipients.add(link.parent.email)
+    if notify_student:
+        recipients.add(lesson.student.email)
+    transaction.on_commit(
+        lambda recipient_list=sorted(recipients): (
+            _send_safeguarding_cancellation_email(recipient_list)
+        )
+    )
+
+
+def cancel_future_lessons_for_user(user):
+    now = timezone.now()
+    with transaction.atomic():
+        affected = (
+            Lesson.objects.filter(
+                status__in=(Lesson.Status.REQUESTED, Lesson.Status.CONFIRMED),
+                start_at__gt=now,
+            )
+            .filter(
+                Q(tutor__user=user)
+                | Q(student=user)
+                | Q(booked_by=user)
+            )
+            .select_for_update(of=("self",))
+            .select_related(
+                "tutor__user",
+                "student",
+                "booked_by",
+                "subject",
+            )
+            .order_by("pk")
+        )
+        cancelled_count = 0
+        for lesson in affected:
+            _system_cancel_lesson(lesson, now, notify_student=True)
+            cancelled_count += 1
+        return cancelled_count
+
+
 def cancel_future_lessons_after_badge_loss(tutor, badge_code):
     if badge_code not in {"IDENTITY", "ENHANCED_DBS"}:
         return 0
@@ -959,42 +1047,6 @@ def cancel_future_lessons_after_badge_loss(tutor, badge_code):
             if {"IDENTITY", "ENHANCED_DBS"}.issubset(date_valid_codes):
                 continue
 
-            lesson.status = Lesson.Status.CANCELLED
-            lesson.cancelled_by = None
-            lesson.cancelled_at = now
-            lesson.cancellation_reason = SYSTEM_CANCELLATION_REASON
-            lesson.cancellation_is_late = (
-                lesson.start_at - now < lesson_notice_period()
-            )
-            lesson.is_system_cancellation = True
-            lesson.save(
-                update_fields=(
-                    "status",
-                    "cancelled_by",
-                    "cancelled_at",
-                    "cancellation_reason",
-                    "cancellation_is_late",
-                    "is_system_cancellation",
-                    "updated_at",
-                ),
-            )
-            _close_pending_reschedules(lesson, when=now)
-            recipients = {lesson.tutor.user.email}
-            if lesson.booked_by.role == User.Role.PARENT:
-                recipients.add(lesson.booked_by.email)
-            else:
-                link = (
-                    ParentLink.objects.select_related("parent")
-                    .filter(student=lesson.student)
-                    .order_by("-requested_at")
-                    .first()
-                )
-                if link is not None:
-                    recipients.add(link.parent.email)
-            transaction.on_commit(
-                lambda recipient_list=sorted(recipients): (
-                    _send_safeguarding_cancellation_email(recipient_list)
-                )
-            )
+            _system_cancel_lesson(lesson, now)
             cancelled_count += 1
     return cancelled_count

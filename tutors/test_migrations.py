@@ -43,14 +43,21 @@ class TutorProfileTransferMigrationTests(TransactionTestCase):
 
 
 class UnpublishProfilesWithoutOffersMigrationTests(TransactionTestCase):
-    migrate_from = ("tutors", "0007_subjectoffered")
-    migrate_to = ("tutors", "0008_unpublish_profiles_without_subject_offers")
+    account_migration = ("accounts", "0010_remove_tutorprofile_state")
+    migrate_from = [
+        account_migration,
+        ("tutors", "0007_subjectoffered"),
+    ]
+    migrate_to = [
+        account_migration,
+        ("tutors", "0008_unpublish_profiles_without_subject_offers"),
+    ]
 
     def setUp(self):
         super().setUp()
         executor = MigrationExecutor(connection)
-        executor.migrate([self.migrate_from])
-        old_apps = executor.loader.project_state([self.migrate_from]).apps
+        executor.migrate(self.migrate_from)
+        old_apps = executor.loader.project_state(self.migrate_from).apps
         User = old_apps.get_model("accounts", "User")
         TutorProfile = old_apps.get_model("tutors", "TutorProfile")
         Subject = old_apps.get_model("tutors", "Subject")
@@ -86,8 +93,8 @@ class UnpublishProfilesWithoutOffersMigrationTests(TransactionTestCase):
         self.offered_profile_id = offered_profile.pk
 
         executor = MigrationExecutor(connection)
-        executor.migrate([self.migrate_to])
-        self.new_apps = executor.loader.project_state([self.migrate_to]).apps
+        executor.migrate(self.migrate_to)
+        self.new_apps = executor.loader.project_state(self.migrate_to).apps
 
     def tearDown(self):
         executor = MigrationExecutor(connection)

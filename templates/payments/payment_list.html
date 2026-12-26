@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+
+{% block title %}Payments | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Payments</h1>
+    <p>Total outstanding: £{{ outstanding_total|floatformat:2 }}</p>
+
+    {% if children %}
+        <form method="get" class="row g-2 align-items-end mb-4">
+            <div class="col-12 col-md-6">
+                <label class="form-label" for="id_student">Child</label>
+                <select class="form-select" name="student" id="id_student">
+                    <option value="">All approved children</option>
+                    {% for child in children %}
+                        <option value="{{ child.pk }}"
+                                {% if selected_child.pk == child.pk %}selected{% endif %}>
+                            {{ child.first_name }} {{ child.last_name|slice:":1" }}.
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-primary" type="submit">Filter</button>
+                <a class="btn btn-outline-secondary" href="{% url 'payments:list' %}">
+                    Clear
+                </a>
+            </div>
+        </form>
+    {% endif %}
+
+    {% if page_obj.object_list %}
+        <div class="vstack gap-3">
+            {% for lesson in page_obj %}
+                <article class="card">
+                    <div class="card-body">
+                        <h2 class="h5">{{ lesson.subject.name }} — {{ lesson.get_level_display }}</h2>
+                        <p class="mb-1">
+                            {{ lesson.start_at|date:"l j F Y" }} ·
+                            {{ lesson.tutor.user.first_name }}
+                            {{ lesson.tutor.user.last_name|slice:":1" }}.
+                        </p>
+                        {% if user.role == "TUTOR" %}
+                            <p class="mb-1">
+                                Student: {{ lesson.student.first_name }}
+                                {{ lesson.student.last_name|slice:":1" }}.
+                            </p>
+                        {% elif user.role == "PARENT" or lesson.is_admin_view %}
+                            <p class="mb-1">
+                                Student: {{ lesson.student.first_name }}
+                                {{ lesson.student.last_name|slice:":1" }}.
+                            </p>
+                        {% endif %}
+                        <p class="mb-1">Amount: £{{ lesson.amount|floatformat:2 }}</p>
+                        <p class="mb-2">Status: {{ lesson.payment_status }}</p>
+                        {% if lesson.can_record_payment %}
+                            <form method="post"
+                                  action="{% url 'payments:record' lesson.pk %}"
+                                  class="border-top pt-3 mt-3">
+                                {% csrf_token %}
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-12 col-md-4">
+                                        <label class="form-label" for="method-{{ lesson.pk }}">
+                                            Received by
+                                        </label>
+                                        <select class="form-select"
+                                                name="method"
+                                                id="method-{{ lesson.pk }}">
+                                            {% for value, label in method_choices %}
+                                                <option value="{{ value }}">{{ label }}</option>
+                                            {% empty %}
+                                                <option value="CASH">Cash</option>
+                                                <option value="BANK_TRANSFER">Bank transfer</option>
+                                                <option value="OTHER">Other</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
+                                    <div class="col-12 col-md-5">
+                                        <label class="form-label" for="note-{{ lesson.pk }}">
+                                            Note (optional)
+                                        </label>
+                                        <input class="form-control"
+                                               type="text"
+                                               maxlength="500"
+                                               name="note"
+                                               id="note-{{ lesson.pk }}">
+                                    </div>
+                                    <div class="col-auto">
+                                        <button class="btn btn-primary" type="submit" name="confirm" value="on">
+                                            Record payment
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        {% endif %}
+                        {% if lesson.can_refund %}
+                            <form method="post"
+                                  action="{% url 'payments:refund' lesson.pk %}"
+                                  class="border-top pt-3 mt-3">
+                                {% csrf_token %}
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-12 col-md-4">
+                                        <label class="form-label" for="refund-method-{{ lesson.pk }}">
+                                            Refund method
+                                        </label>
+                                        <select class="form-select"
+                                                name="method"
+                                                id="refund-method-{{ lesson.pk }}">
+                                            <option value="CASH">Cash</option>
+                                            <option value="BANK_TRANSFER">Bank transfer</option>
+                                            <option value="OTHER">Other</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-12 col-md-5">
+                                        <label class="form-label" for="refund-note-{{ lesson.pk }}">
+                                            Note (optional)
+                                        </label>
+                                        <input class="form-control"
+                                               type="text"
+                                               maxlength="500"
+                                               name="note"
+                                               id="refund-note-{{ lesson.pk }}">
+                                    </div>
+                                    <div class="col-auto">
+                                        <button class="btn btn-outline-danger"
+                                                type="submit"
+                                                name="confirm"
+                                                value="on">
+                                            Record refund
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        {% endif %}
+
+                        {% if lesson.payment_entries.all %}
+                            <details class="mt-3">
+                                <summary>Payment history</summary>
+                                <ol class="mt-2">
+                                    {% for entry in lesson.payment_entries.all %}
+                                        <li>
+                                            {{ entry.get_type_display }}:
+                                            £{{ entry.amount|floatformat:2 }} via
+                                            {{ entry.get_method_display }},
+                                            {{ entry.created_at|date:"j M Y H:i" }}
+                                            {% if entry.recorded_by_id == user.pk %}
+                                                (recorded by you)
+                                            {% endif %}
+                                            {% if lesson.can_reverse_entry and entry.type != "REVERSAL" and entry.pk in lesson.reversible_entry_ids %}
+                                                <form method="post"
+                                                      action="{% url 'payments:reverse' entry.pk %}"
+                                                      class="d-inline">
+                                                    {% csrf_token %}
+                                                    <button class="btn btn-link btn-sm"
+                                                            type="submit"
+                                                            name="confirm"
+                                                            value="on">
+                                                        Reverse mistake
+                                                    </button>
+                                                </form>
+                                            {% endif %}
+                                        </li>
+                                    {% endfor %}
+                                </ol>
+                            </details>
+                        {% endif %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+        {% if page_obj.paginator.num_pages > 1 %}
+            <nav class="mt-3" aria-label="Payment pages">
+                <ul class="pagination">
+                    {% if page_obj.has_previous %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?{% if selected_child %}student={{ selected_child.pk }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">
+                                Previous
+                            </a>
+                        </li>
+                    {% endif %}
+                    <li class="page-item active" aria-current="page">
+                        <span class="page-link">
+                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                        </span>
+                    </li>
+                    {% if page_obj.has_next %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?{% if selected_child %}student={{ selected_child.pk }}&amp;{% endif %}page={{ page_obj.next_page_number }}">
+                                Next
+                            </a>
+                        </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
+    {% else %}
+        <p>No completed lessons to show.</p>
+    {% endif %}
+{% endblock %}

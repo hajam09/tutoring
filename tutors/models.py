@@ -95,6 +95,7 @@ class TutorProfileQuerySet(models.QuerySet):
             Q(user__email_verified_at__isnull=False)
             | Q(user__is_superuser=True),
             is_published=True,
+            is_hidden=False,
             user__role="TUTOR",
             user__is_active=True,
         )
@@ -125,6 +126,7 @@ class TutorProfile(BaseModel):
     teaches_in_person = models.BooleanField(default=False)
     town = models.CharField(max_length=128, blank=True, default="")
     is_published = models.BooleanField(default=False)
+    is_hidden = models.BooleanField(default=False)
     confirmed_adult_at = models.DateTimeField(null=True, blank=True)
     teaching_features = models.ManyToManyField(
         TeachingFeature,

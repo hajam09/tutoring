@@ -30,6 +30,12 @@
                href="{% url 'bookings:request_lesson' profile.public_id %}">
                 Request lesson
             </a>
+            {% if user.is_authenticated and user.pk != profile.user_id %}
+                <a class="btn btn-outline-secondary mt-2"
+                   href="{% url 'community:report_tutor' profile.public_id %}">
+                    Report this tutor profile
+                </a>
+            {% endif %}
         </header>
 
         <section aria-labelledby="about-tutor-heading">

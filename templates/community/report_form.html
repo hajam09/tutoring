@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Report | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Report {{ target_name }}</h1>
+    <div class="alert alert-warning" role="alert">
+        If a child is in immediate danger, call 999.
+    </div>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endfor %}
+        <div>
+            <label class="form-label" for="{{ form.category.id_for_label }}">
+                {{ form.category.label }}
+            </label>
+            {{ form.category }}
+            {% for error in form.category.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div>
+            <label class="form-label" for="{{ form.details.id_for_label }}">
+                {{ form.details.label }}
+            </label>
+            {{ form.details }}
+            <div class="form-text">{{ form.details.help_text }}</div>
+            {% for error in form.details.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <button class="btn btn-primary align-self-start" type="submit">
+            Submit report
+        </button>
+    </form>
+{% endblock %}

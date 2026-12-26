@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Staff reports | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Private report queue</h1>
+    <p>Safeguarding reports are listed first. This page is restricted to permitted staff.</p>
+    {% if reports %}
+        <div class="vstack gap-3">
+            {% for report in reports %}
+                <article class="card">
+                    <div class="card-body">
+                        <h2 class="h5">
+                            {{ report.get_category_display }} ·
+                            {{ report.get_status_display }}
+                        </h2>
+                        <p class="small text-body-secondary">
+                            Report #{{ report.pk }} ·
+                            {{ report.created_at|date:"j F Y H:i" }} ·
+                            Reported by {{ report.reporter.get_full_name|default:report.reporter.email }}
+                        </p>
+                        <p><strong>Target:</strong> {{ report.target_content_type.name }} #{{ report.target_object_id }}</p>
+                        <div>{{ report.details|linebreaksbr }}</div>
+                        {% if report.notes %}
+                            <h3 class="h6 mt-3">Staff notes</h3>
+                            <div>{{ report.notes|linebreaksbr }}</div>
+                        {% endif %}
+                        {% if report.handled_by %}
+                            <p class="small mt-2">
+                                Handled by {{ report.handled_by.get_full_name|default:report.handled_by.email }}.
+                            </p>
+                        {% endif %}
+                        <div class="d-flex flex-wrap gap-2 mt-3">
+                            {% if report.target_content_type.model == "tutorprofile" %}
+                                <a class="btn btn-outline-danger btn-sm"
+                                   href="{% url 'community:hide_profile' report.target_object_id %}">
+                                    Hide tutor profile
+                                </a>
+                            {% elif report.target_content_type.model == "user" %}
+                                {% if report.target.is_suspended %}
+                                    <a class="btn btn-outline-primary btn-sm"
+                                       href="{% url 'community:moderate_account' report.target_object_id 'restore' %}">
+                                        Restore account
+                                    </a>
+                                {% else %}
+                                    <a class="btn btn-outline-danger btn-sm"
+                                       href="{% url 'community:moderate_account' report.target_object_id 'suspend' %}">
+                                        Suspend account
+                                    </a>
+                                {% endif %}
+                            {% endif %}
+                            <a class="btn btn-outline-secondary btn-sm"
+                               href="{% url 'admin:community_report_change' report.pk %}">
+                                Update report status and notes
+                            </a>
+                        </div>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>No reports have been submitted.</p>
+    {% endif %}
+{% endblock %}

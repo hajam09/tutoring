@@ -24,6 +24,12 @@
                     {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
                         <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
                     {% endif %}
+                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" or user.role == "ADMIN" %}
+                        <a href="{% url 'payments:list' %}">Payments</a>
+                    {% endif %}
+                    {% if perms.community.review_reports %}
+                        <a href="{% url 'community:staff_reports' %}">Reports</a>
+                    {% endif %}
                     <a href="{% url 'tutors:my_favourites' %}">My favourites</a>
                     <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
                     <a href="{% url 'accounts:password_change' %}">Change password</a>

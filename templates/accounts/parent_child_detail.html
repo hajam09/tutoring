@@ -61,6 +61,10 @@
     </section>
     <section class="mt-4" aria-labelledby="payments-heading">
         <h2 id="payments-heading">Payments</h2>
-        <p>Coming later.</p>
+        <p>Review lesson payment status for {{ child.first_name }}.</p>
+        <a class="btn btn-outline-primary"
+           href="{% url 'payments:list' %}?student={{ child.pk }}">
+            View payments
+        </a>
     </section>
 {% endblock %}

@@ -1,0 +1,99 @@
+from django.contrib import admin
+from django.db.models import Case, IntegerField, Value, When
+
+from .models import ModerationAuditEntry, Report
+
+
+@admin.register(Report)
+class ReportAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "category",
+        "status",
+        "created_at",
+        "reporter",
+        "target_content_type",
+        "target_object_id",
+    )
+    list_filter = ("category", "status", "created_at")
+    ordering = ("created_at", "pk")
+    search_fields = ("reporter__email", "details", "notes")
+    readonly_fields = (
+        "reporter",
+        "target_content_type",
+        "target_object_id",
+        "category",
+        "details",
+        "created_at",
+        "updated_at",
+    )
+    fields = readonly_fields + ("status", "handled_by", "notes")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            safeguarding_priority=Case(
+                When(category=Report.Category.SAFEGUARDING, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+        ).order_by("safeguarding_priority", "created_at", "pk")
+
+    def get_ordering(self, request):
+        return ("safeguarding_priority", "created_at", "pk")
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.review_reports")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.handled_by = request.user
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(ModerationAuditEntry)
+class ModerationAuditEntryAdmin(admin.ModelAdmin):
+    list_display = ("action", "target_content_type", "target_object_id", "actor", "created_at")
+    list_filter = ("action", "created_at")
+    readonly_fields = (
+        "actor",
+        "target_content_type",
+        "target_object_id",
+        "action",
+        "reason",
+        "was_active",
+        "created_at",
+    )
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

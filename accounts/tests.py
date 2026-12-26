@@ -1236,6 +1236,15 @@ URL_ACCESS_TABLE = {
     "bookings:decide_reschedule": "lesson_participant_action",
     "bookings:withdraw_reschedule": "lesson_participant_action",
     "bookings:lesson_outcome": "lesson_outcome",
+    "payments:list": "payment_list",
+    "payments:record": "payment_action",
+    "payments:refund": "payment_action",
+    "payments:reverse": "payment_action",
+    "community:report_tutor": "report_tutor",
+    "community:report_person": "report_person",
+    "community:staff_reports": "review_reports",
+    "community:hide_profile": "moderate_accounts",
+    "community:moderate_account": "moderate_accounts",
 }
 
 
@@ -1389,6 +1398,22 @@ class TableDrivenPermissionsTests(TestCase):
             "bookings:cancel_lesson": {"lesson_id": 999999},
             "bookings:reschedule_lesson": {"lesson_id": 999999},
             "bookings:lesson_outcome": {"lesson_id": 999999},
+            "payments:record": {"lesson_id": 999999},
+            "payments:refund": {"lesson_id": 999999},
+            "payments:reverse": {"entry_id": 999999},
+            "community:report_tutor": {
+                "public_id": self.booking_tutor.tutor_profile.public_id,
+            },
+            "community:report_person": {
+                "user_id": self.users["student"].pk,
+            },
+            "community:hide_profile": {
+                "profile_id": self.booking_tutor.tutor_profile.pk,
+            },
+            "community:moderate_account": {
+                "user_id": self.users["student"].pk,
+                "action": "suspend",
+            },
             "bookings:decide_reschedule": {
                 "reschedule_id": 999999,
                 "decision": "accept",
@@ -1459,6 +1484,12 @@ class TableDrivenPermissionsTests(TestCase):
             "accounts:resend_child_setup_email",
         }:
             return self.client.post(url)
+        if route_name in {
+            "payments:record",
+            "payments:refund",
+            "payments:reverse",
+        }:
+            return self.client.post(url, {"confirm": "on", "method": "CASH"})
         return self.client.get(url)
 
     def test_every_project_url_matches_the_access_table(self):
@@ -1537,6 +1568,28 @@ class TableDrivenPermissionsTests(TestCase):
                         self.assertEqual(response.status_code, expected_status)
                     elif policy == "lesson_outcome":
                         self.assertEqual(response.status_code, 404)
+                    elif policy == "payment_list":
+                        expected_status = (
+                            403
+                            if user_kind in {"unverified", "student"}
+                            else 200
+                        )
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "payment_action":
+                        expected_status = (
+                            302
+                            if route_name == "payments:reverse"
+                            and user_kind in {"tutor", "admin"}
+                            else 404
+                        )
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "report_tutor":
+                        self.assertEqual(response.status_code, 200)
+                    elif policy == "report_person":
+                        self.assertEqual(response.status_code, 403)
+                    elif policy in {"review_reports", "moderate_accounts"}:
+                        expected_status = 200 if user_kind == "admin" else 403
+                        self.assertEqual(response.status_code, expected_status)
                     elif policy == "lesson_participant_action":
                         self.assertEqual(response.status_code, 404)
                     elif policy == "lesson_my":
@@ -2336,7 +2389,8 @@ class ParentDashboardChildrenTests(TestCase):
         self.assertContains(response, "Payments")
         self.assertContains(response, "View upcoming schedule")
         self.assertContains(response, "View past lessons")
-        self.assertEqual(response.content.decode().count("Coming later."), 1)
+        self.assertContains(response, "View payments")
+        self.assertNotContains(response, "Coming later.")
         self.assertNotContains(response, "Edit child")
 
     def test_child_page_returns_404_for_other_parent_and_nonapproved_statuses(self):

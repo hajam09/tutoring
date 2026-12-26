@@ -473,6 +473,11 @@ class TutorProfileForm(forms.ModelForm):
         if not cleaned_data.get("is_published"):
             return cleaned_data
 
+        if self.instance.is_hidden:
+            self.add_error(
+                "is_published",
+                "This profile has been hidden by an administrator and cannot be republished.",
+            )
         if not self.user.is_email_verified:
             self.add_error("is_published", "Verify your email before publishing.")
         if not self.instance.pk or not self.instance.subject_offers.exists():

@@ -12,6 +12,8 @@ urlpatterns = [
     path("accounts/", include("accounts.urls")),
     path("tutors/", include("tutors.urls")),
     path("bookings/", include("bookings.urls")),
+    path("payments/", include("payments.urls")),
+    path("community/", include("community.urls")),
     path('', views.home, name='home'),
 ]
 
