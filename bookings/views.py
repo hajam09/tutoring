@@ -1,6 +1,10 @@
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -19,7 +23,9 @@ from .forms import (
     ActionConfirmationForm,
     LessonCancellationForm,
     LessonDecisionForm,
+    LessonOutcomeForm,
     LessonRequestForm,
+    LessonScheduleFilterForm,
     RescheduleRequestForm,
 )
 from .models import Lesson, RescheduleRequest
@@ -37,6 +43,7 @@ from .services import (
     get_lesson_actor_side,
     is_minor_on_date,
     lesson_notice_period,
+    record_lesson_outcome,
     withdraw_reschedule_request,
 )
 
@@ -102,6 +109,7 @@ def lesson_detail(request, lesson_id):
             "student__student_profile",
             "booked_by",
             "subject",
+            "outcome_changed_by",
         ),
         pk=lesson_id,
     )
@@ -117,6 +125,23 @@ def lesson_detail(request, lesson_id):
 
     actor_side = get_lesson_actor_side(lesson, request.user)
     now = timezone.now()
+    lesson_end = lesson.start_at + timedelta(minutes=lesson.duration_minutes)
+    can_edit_outcome = (
+        request.user.pk == lesson.tutor.user_id
+        and (
+            (
+                lesson.status == Lesson.Status.CONFIRMED
+                and lesson_end < now
+                and lesson.outcome_at is None
+            )
+            or (
+                lesson.status
+                in {Lesson.Status.COMPLETED, Lesson.Status.NO_SHOW}
+                and lesson.outcome_at is not None
+                and now <= lesson.outcome_at + timedelta(days=7)
+            )
+        )
+    )
     proposals = list(
         lesson.reschedule_requests.select_related(
             "proposed_by",
@@ -145,6 +170,7 @@ def lesson_detail(request, lesson_id):
         {
             "lesson": lesson,
             "actor_side": actor_side,
+            "can_edit_outcome": can_edit_outcome,
             "can_cancel": (
                 actor_side is not None
                 and lesson.status in {
@@ -236,27 +262,182 @@ def respond_to_lesson(request, lesson_id, decision):
 
 
 @login_required
-def my_lessons(request):
+def my_schedule(request):
     if request.user.role == User.Role.TUTOR:
         lessons = Lesson.objects.filter(tutor__user=request.user)
     elif request.user.role == User.Role.STUDENT:
         lessons = Lesson.objects.filter(student=request.user)
     elif request.user.role == User.Role.PARENT:
-        lessons = Lesson.objects.filter(
-            student__in=get_approved_children(request.user),
+        children = get_approved_children(request.user).order_by(
+            "first_name",
+            "last_name",
+            "pk",
         )
+        lessons = Lesson.objects.filter(student__in=children)
     else:
         raise PermissionDenied
+
+    filter_form = LessonScheduleFilterForm(
+        request.GET,
+        children=children if request.user.role == User.Role.PARENT else None,
+    )
+    selected_child = None
+    status = None
+    if filter_form.is_valid():
+        status = filter_form.cleaned_data["status"]
+        selected_child = filter_form.cleaned_data.get("child")
+        if selected_child is not None:
+            lessons = lessons.filter(student=selected_child)
+
+    tab = request.GET.get("tab", "upcoming")
+    if tab not in {"upcoming", "past"}:
+        tab = "upcoming"
+
+    now = timezone.now()
+    lesson_not_ended = Q()
+    for duration_minutes in (30, 60, 90, 120, 150, 180):
+        lesson_not_ended |= Q(
+            duration_minutes=duration_minutes,
+            start_at__gt=now - timedelta(minutes=duration_minutes),
+        )
+    active_lesson = Q(
+        status__in=(Lesson.Status.REQUESTED, Lesson.Status.CONFIRMED),
+    ) & lesson_not_ended
+    if tab == "upcoming":
+        lessons = lessons.filter(active_lesson)
+    else:
+        lessons = lessons.exclude(active_lesson)
+    if status:
+        lessons = lessons.filter(status=status)
+
     lessons = lessons.select_related(
         "tutor__user",
         "student",
         "booked_by",
         "subject",
-    ).order_by("start_at", "pk")
+    )
+    if tab == "upcoming":
+        lessons = lessons.order_by("start_at", "pk")
+    else:
+        lessons = lessons.order_by("-start_at", "-pk")
+
+    page_obj = Paginator(lessons, 12).get_page(request.GET.get("page"))
+    local_dates = {}
+    grouped_lessons = []
+    for lesson in page_obj.object_list:
+        local_start = timezone.localtime(lesson.start_at, UK_TIME_ZONE)
+        lesson_end = lesson.start_at + timedelta(
+            minutes=lesson.duration_minutes,
+        )
+        lesson.schedule_date = local_start.date()
+        lesson.is_expired_request = (
+            lesson.status == Lesson.Status.REQUESTED
+            and lesson.start_at <= now
+        )
+        lesson.needs_outcome = (
+            request.user.role == User.Role.TUTOR
+            and lesson.status == Lesson.Status.CONFIRMED
+            and lesson_end < now
+        )
+        if lesson.schedule_date not in local_dates:
+            local_dates[lesson.schedule_date] = {
+                "date": lesson.schedule_date,
+                "lessons": [],
+            }
+            grouped_lessons.append(local_dates[lesson.schedule_date])
+        local_dates[lesson.schedule_date]["lessons"].append(lesson)
+    page_obj.object_list = list(page_obj.object_list)
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    pagination_query = query_params.urlencode()
+    tab_urls = {}
+    for tab_name in ("upcoming", "past"):
+        tab_params = request.GET.copy()
+        tab_params.pop("page", None)
+        tab_params["tab"] = tab_name
+        tab_urls[tab_name] = f"?{tab_params.urlencode()}"
+
     return render(
         request,
         "bookings/my_lessons.html",
-        {"lessons": lessons},
+        {
+            "filter_form": filter_form,
+            "groups": grouped_lessons,
+            "page_obj": page_obj,
+            "pagination_query": pagination_query,
+            "selected_child": selected_child,
+            "tab": tab,
+            "tab_urls": tab_urls,
+        },
+    )
+
+
+my_lessons = my_schedule
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def lesson_outcome_view(request, lesson_id):
+    if request.user.role != User.Role.TUTOR:
+        raise Http404
+    lesson = get_object_or_404(
+        Lesson.objects.select_related("tutor__user", "subject"),
+        pk=lesson_id,
+        tutor__user=request.user,
+    )
+    now = timezone.now()
+    lesson_end = lesson.start_at + timedelta(minutes=lesson.duration_minutes)
+    can_set_outcome = (
+        lesson.status == Lesson.Status.CONFIRMED
+        and lesson.outcome_at is None
+        and lesson_end < now
+    )
+    can_correct_outcome = (
+        lesson.status in {Lesson.Status.COMPLETED, Lesson.Status.NO_SHOW}
+        and lesson.outcome_at is not None
+        and now <= lesson.outcome_at + timedelta(days=7)
+    )
+    if not can_set_outcome and not can_correct_outcome:
+        raise Http404
+
+    initial_status = (
+        lesson.status
+        if can_correct_outcome
+        else Lesson.Status.COMPLETED
+    )
+    form = LessonOutcomeForm(
+        request.POST if request.method == "POST" else None,
+        initial={
+            "status": initial_status,
+            "progress_notes": lesson.progress_notes,
+            "homework": lesson.homework,
+        },
+    )
+    if request.method == "POST" and form.is_valid():
+        try:
+            record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=request.user,
+                status=form.cleaned_data["status"],
+                progress_notes=form.cleaned_data["progress_notes"],
+                homework=form.cleaned_data["homework"],
+            )
+        except LessonNotFound:
+            raise Http404
+        except LessonDecisionError as error:
+            form.add_error(None, str(error))
+        else:
+            messages.success(request, "The lesson outcome has been saved.")
+            return redirect("bookings:lesson_detail", lesson_id=lesson.pk)
+    return render(
+        request,
+        "bookings/lesson_outcome_form.html",
+        {
+            "lesson": lesson,
+            "form": form,
+            "is_correction": can_correct_outcome,
+        },
     )
 
 

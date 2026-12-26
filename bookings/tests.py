@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core import mail
 from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -37,6 +38,7 @@ from .services import (
     create_reschedule_request,
     decide_reschedule_request,
     decline_lesson_request,
+    record_lesson_outcome,
     withdraw_reschedule_request,
 )
 
@@ -152,6 +154,253 @@ class LessonFixtureMixin:
         }
         data.update(overrides)
         return data
+
+
+class LessonScheduleTests(LessonFixtureMixin, TestCase):
+    def make_lesson(
+        self,
+        *,
+        student=None,
+        tutor=None,
+        booked_by=None,
+        start_at=None,
+        duration=60,
+        status=Lesson.Status.REQUESTED,
+    ):
+        student = student or self.student
+        return Lesson.objects.create(
+            tutor=tutor or self.tutor,
+            student=student,
+            booked_by=booked_by or student,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=start_at or self.start_at,
+            duration_minutes=duration,
+            price_per_hour=Decimal("40.00"),
+            amount=Decimal("40.00"),
+            status=status,
+        )
+
+    def lesson_ids(self, response):
+        return [lesson.pk for lesson in response.context["page_obj"].object_list]
+
+    def test_upcoming_and_past_boundaries_status_filter_and_expired_requests(self):
+        now = timezone.now()
+        spanning_request = self.make_lesson(
+            start_at=now - timedelta(minutes=30),
+            duration=60,
+            status=Lesson.Status.REQUESTED,
+        )
+        confirmed = self.make_lesson(
+            start_at=now + timedelta(hours=1),
+            status=Lesson.Status.CONFIRMED,
+        )
+        ended_at_boundary = self.make_lesson(
+            start_at=now - timedelta(minutes=60),
+            status=Lesson.Status.CONFIRMED,
+        )
+        cancelled_future = self.make_lesson(
+            start_at=now + timedelta(hours=2),
+            status=Lesson.Status.CANCELLED,
+        )
+        declined = self.make_lesson(
+            start_at=now + timedelta(hours=3),
+            status=Lesson.Status.DECLINED,
+        )
+        self.client.force_login(self.student)
+
+        with patch("bookings.views.timezone.now", return_value=now):
+            upcoming = self.client.get(reverse("bookings:my_schedule"))
+            past = self.client.get(
+                reverse("bookings:my_schedule"),
+                {"tab": "past"},
+            )
+            filtered = self.client.get(
+                reverse("bookings:my_schedule"),
+                {"tab": "past", "status": Lesson.Status.DECLINED},
+            )
+
+        self.assertEqual(
+            set(self.lesson_ids(upcoming)),
+            {spanning_request.pk, confirmed.pk},
+        )
+        self.assertContains(upcoming, "expired")
+        self.assertEqual(
+            set(self.lesson_ids(past)),
+            {ended_at_boundary.pk, cancelled_future.pk, declined.pk},
+        )
+        self.assertEqual(self.lesson_ids(filtered), [declined.pk])
+
+    def test_schedule_is_private_and_parents_only_see_currently_approved_children(self):
+        own_student_lesson = self.make_lesson(
+            start_at=self.start_at,
+            status=Lesson.Status.CONFIRMED,
+        )
+        other_student = self.create_student(
+            "schedule.other.student@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=20 * 365),
+        )
+        other_student_lesson = self.make_lesson(
+            student=other_student,
+            start_at=self.start_at + timedelta(hours=1),
+            status=Lesson.Status.CONFIRMED,
+        )
+        other_tutor_user = User.objects.create_user(
+            email="schedule.other.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        other_tutor_lesson = self.make_lesson(
+            tutor=other_tutor_user.tutor_profile,
+            start_at=self.start_at + timedelta(hours=2),
+            status=Lesson.Status.CONFIRMED,
+        )
+        self.client.force_login(self.student)
+        student_schedule = self.client.get(reverse("bookings:my_schedule"))
+        self.assertEqual(
+            set(self.lesson_ids(student_schedule)),
+            {own_student_lesson.pk, other_tutor_lesson.pk},
+        )
+        self.assertNotIn(other_student_lesson.pk, self.lesson_ids(student_schedule))
+        self.assertNotContains(student_schedule, other_student.email)
+
+        self.client.force_login(self.tutor_user)
+        tutor_schedule = self.client.get(reverse("bookings:my_schedule"))
+        self.assertEqual(
+            self.lesson_ids(tutor_schedule),
+            [own_student_lesson.pk, other_student_lesson.pk],
+        )
+        self.assertNotIn(other_tutor_lesson.pk, self.lesson_ids(tutor_schedule))
+
+        approved_child = self.create_student(
+            "schedule.approved.child@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        self.link(approved_child)
+        approved_child_lesson = self.make_lesson(
+            student=approved_child,
+            booked_by=self.parent,
+            start_at=self.start_at + timedelta(days=1),
+        )
+        ended_child = self.create_student(
+            "schedule.ended.child@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        self.link(ended_child, status=ParentLink.Status.ENDED)
+        ended_child_lesson = self.make_lesson(
+            student=ended_child,
+            booked_by=self.parent,
+            start_at=self.start_at + timedelta(days=2),
+        )
+        lapsed_adult = self.create_student(
+            "schedule.lapsed.adult@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=20 * 365),
+        )
+        self.link(lapsed_adult)
+        lapsed_adult_lesson = self.make_lesson(
+            student=lapsed_adult,
+            booked_by=self.parent,
+            start_at=self.start_at + timedelta(days=3),
+        )
+        self.client.force_login(self.parent)
+        parent_schedule = self.client.get(
+            reverse("bookings:my_schedule"),
+            {"tab": "upcoming"},
+        )
+        self.assertEqual(
+            set(self.lesson_ids(parent_schedule)),
+            {approved_child_lesson.pk},
+        )
+        child_schedule = self.client.get(
+            reverse("bookings:my_schedule"),
+            {"tab": "upcoming", "child": approved_child.pk},
+        )
+        self.assertEqual(self.lesson_ids(child_schedule), [approved_child_lesson.pk])
+        self.assertNotIn(ended_child_lesson.pk, self.lesson_ids(parent_schedule))
+        self.assertNotIn(lapsed_adult_lesson.pk, self.lesson_ids(parent_schedule))
+
+    def test_pagination_keeps_filters_and_orders_past_newest_first(self):
+        starts = [
+            self.start_at + timedelta(days=day)
+            for day in range(13)
+        ]
+        lessons = [
+            self.make_lesson(
+                start_at=start,
+                status=Lesson.Status.DECLINED,
+            )
+            for start in starts
+        ]
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse("bookings:my_schedule"),
+            {"tab": "past", "status": Lesson.Status.DECLINED},
+        )
+        self.assertEqual(response.context["page_obj"].paginator.count, 13)
+        self.assertEqual(
+            self.lesson_ids(response),
+            [lesson.pk for lesson in reversed(lessons[1:])],
+        )
+        self.assertContains(
+            response,
+            "?tab=past&amp;status=DECLINED&amp;page=2",
+        )
+        next_page = self.client.get(
+            reverse("bookings:my_schedule"),
+            {"tab": "past", "status": Lesson.Status.DECLINED, "page": 2},
+        )
+        self.assertEqual(self.lesson_ids(next_page), [lessons[0].pk])
+
+    def test_uk_time_is_shown_across_dst_and_query_count_is_flat(self):
+        now = datetime(2026, 3, 1, 12, tzinfo=UK_TIME_ZONE)
+        before_clock_change = datetime(
+            2026,
+            3,
+            29,
+            0,
+            30,
+            tzinfo=ZoneInfo("UTC"),
+        )
+        after_clock_change = datetime(
+            2026,
+            3,
+            29,
+            1,
+            30,
+            tzinfo=ZoneInfo("UTC"),
+        )
+        self.make_lesson(
+            start_at=before_clock_change,
+            status=Lesson.Status.CONFIRMED,
+        )
+        self.make_lesson(
+            start_at=after_clock_change,
+            status=Lesson.Status.CONFIRMED,
+        )
+        self.client.force_login(self.student)
+        with patch("bookings.views.timezone.now", return_value=now):
+            first_response = self.client.get(reverse("bookings:my_schedule"))
+        self.assertContains(first_response, "00:30 GMT")
+        self.assertContains(first_response, "02:30 BST")
+        self.assertEqual(len(first_response.context["groups"]), 1)
+
+        self.make_lesson(
+            start_at=self.start_at,
+            status=Lesson.Status.CONFIRMED,
+        )
+        with CaptureQueriesContext(connection) as one_lesson_queries:
+            self.client.get(reverse("bookings:my_schedule"))
+        for index in range(6):
+            self.make_lesson(
+                start_at=self.start_at + timedelta(days=index + 1),
+                status=Lesson.Status.CONFIRMED,
+            )
+        with CaptureQueriesContext(connection) as many_lesson_queries:
+            self.client.get(reverse("bookings:my_schedule"))
+        self.assertEqual(
+            len(one_lesson_queries),
+            len(many_lesson_queries),
+        )
 
 
 class LessonRequestTests(LessonFixtureMixin, TestCase):
@@ -1513,3 +1762,206 @@ class LessonChangeTests(LessonFixtureMixin, TestCase):
             self.assertNotIn("DBS", message.body)
             self.assertNotIn("identity", message.body.lower())
             self.assertNotIn("check", message.body.lower())
+
+
+class LessonOutcomeTests(LessonFixtureMixin, TestCase):
+    def make_confirmed_lesson(self, *, start_at=None, duration=60, student=None):
+        student = student or self.student
+        return Lesson.objects.create(
+            tutor=self.tutor,
+            student=student,
+            booked_by=student,
+            subject=self.subject,
+            level=TeachingLevel.GCSE,
+            start_at=start_at or timezone.now() - timedelta(hours=2),
+            duration_minutes=duration,
+            price_per_hour=Decimal("40.00"),
+            amount=Decimal("40.00"),
+            status=Lesson.Status.CONFIRMED,
+        )
+
+    def outcome_url(self, lesson):
+        return reverse("bookings:lesson_outcome", args=(lesson.pk,))
+
+    def detail_url(self, lesson):
+        return reverse("bookings:lesson_detail", args=(lesson.pk,))
+
+    def test_outcome_requires_lesson_end_and_tracks_corrections_for_seven_days(self):
+        now = timezone.now()
+        lesson = self.make_confirmed_lesson(
+            start_at=now - timedelta(minutes=30),
+        )
+        with patch("bookings.services.timezone.now", return_value=now):
+            with self.assertRaisesMessage(LessonDecisionError, "after the lesson ends"):
+                record_lesson_outcome(
+                    lesson_id=lesson.pk,
+                    tutor_user=self.tutor_user,
+                    status=Lesson.Status.COMPLETED,
+                )
+
+        lesson.start_at = now - timedelta(hours=2)
+        lesson.save(update_fields=("start_at",))
+        with patch("bookings.services.timezone.now", return_value=now):
+            completed = record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=self.tutor_user,
+                status=Lesson.Status.COMPLETED,
+                progress_notes="Covered algebra.",
+                homework="Complete the practice questions.",
+            )
+        self.assertEqual(completed.status, Lesson.Status.COMPLETED)
+        self.assertEqual(completed.outcome_at, now)
+        self.assertEqual(completed.outcome_changed_by, self.tutor_user)
+        self.assertEqual(completed.outcome_changed_at, now)
+        self.assertEqual(completed.notes_updated_at, now)
+
+        correction_time = now + timedelta(days=7)
+        with patch(
+            "bookings.services.timezone.now",
+            return_value=correction_time,
+        ):
+            corrected = record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=self.tutor_user,
+                status=Lesson.Status.NO_SHOW,
+            )
+        self.assertEqual(corrected.outcome_at, now)
+        self.assertEqual(corrected.outcome_changed_at, correction_time)
+        self.assertEqual(corrected.status, Lesson.Status.NO_SHOW)
+        self.assertEqual(corrected.progress_notes, "")
+        self.assertEqual(corrected.homework, "")
+        self.assertIsNone(corrected.notes_updated_at)
+
+        with patch(
+            "bookings.services.timezone.now",
+            return_value=now + timedelta(days=7, seconds=1),
+        ):
+            with self.assertRaisesMessage(LessonDecisionError, "within seven days"):
+                record_lesson_outcome(
+                    lesson_id=lesson.pk,
+                    tutor_user=self.tutor_user,
+                    status=Lesson.Status.COMPLETED,
+                )
+
+    def test_outcome_view_is_tutor_only_confirmed_and_requires_confirmation(self):
+        lesson = self.make_confirmed_lesson()
+        self.client.force_login(self.tutor_user)
+        self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 200)
+        response = self.client.post(
+            self.outcome_url(lesson),
+            {"status": Lesson.Status.COMPLETED},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "This field is required.")
+        lesson.refresh_from_db()
+        self.assertEqual(lesson.status, Lesson.Status.CONFIRMED)
+
+        response = self.client.post(
+            self.outcome_url(lesson),
+            {
+                "confirm": "on",
+                "status": Lesson.Status.NO_SHOW,
+                "progress_notes": "Must not be saved.",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        lesson.refresh_from_db()
+        self.assertEqual(lesson.status, Lesson.Status.NO_SHOW)
+        self.assertEqual(lesson.progress_notes, "")
+
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 404)
+        self.client.force_login(self.parent)
+        self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 404)
+
+    def test_other_tutor_cannot_mark_outcome_and_outcome_is_only_for_confirmed_lessons(self):
+        lesson = self.make_confirmed_lesson()
+        other_tutor = User.objects.create_user(
+            email="outcome.other.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+        )
+        with self.assertRaises(LessonNotFound):
+            record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=other_tutor,
+                status=Lesson.Status.COMPLETED,
+            )
+
+        lesson.status = Lesson.Status.DECLINED
+        lesson.save(update_fields=("status",))
+        with self.assertRaisesMessage(LessonDecisionError, "Only an ended confirmed"):
+            record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=self.tutor_user,
+                status=Lesson.Status.COMPLETED,
+            )
+        self.client.force_login(other_tutor)
+        self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 404)
+
+    def test_notes_reject_contact_details_and_excess_length(self):
+        lesson = self.make_confirmed_lesson()
+        for invalid_text in (
+            "Contact learner@example.com",
+            "Call 07700 900123",
+            "Visit https://example.com",
+        ):
+            with self.subTest(text=invalid_text):
+                with self.assertRaisesMessage(
+                    LessonDecisionError,
+                    "Do not include email addresses",
+                ):
+                    record_lesson_outcome(
+                        lesson_id=lesson.pk,
+                        tutor_user=self.tutor_user,
+                        status=Lesson.Status.COMPLETED,
+                        homework=invalid_text,
+                    )
+        with self.assertRaisesMessage(LessonDecisionError, "cannot exceed 2000"):
+            record_lesson_outcome(
+                lesson_id=lesson.pk,
+                tutor_user=self.tutor_user,
+                status=Lesson.Status.COMPLETED,
+                progress_notes="a" * 2001,
+            )
+
+    def test_completed_notes_are_visible_only_to_tutor_student_and_current_parent(self):
+        lesson = self.make_confirmed_lesson(
+            student=self.student,
+        )
+        record_lesson_outcome(
+            lesson_id=lesson.pk,
+            tutor_user=self.tutor_user,
+            status=Lesson.Status.COMPLETED,
+            progress_notes="Worked on <script>alert(1)</script> fractions.",
+            homework="Finish exercises 1 to 4.",
+        )
+        link = self.link(self.student)
+        link.adult_consent_at = timezone.now()
+        link.save(update_fields=("adult_consent_at",))
+
+        for user in (self.tutor_user, self.student, self.parent):
+            self.client.force_login(user)
+            response = self.client.get(self.detail_url(lesson))
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "Progress notes")
+            self.assertContains(response, "&lt;script&gt;")
+            self.assertNotContains(response, "<script>alert(1)</script>")
+            self.assertContains(response, "Finish exercises 1 to 4.")
+
+        self.client.force_login(self.other_parent)
+        self.assertEqual(self.client.get(self.detail_url(lesson)).status_code, 404)
+        link.status = ParentLink.Status.ENDED
+        link.save(update_fields=("status",))
+        self.client.force_login(self.parent)
+        self.assertEqual(self.client.get(self.detail_url(lesson)).status_code, 404)
+
+    def test_past_tutor_schedule_marks_confirmed_lessons_needing_outcome(self):
+        lesson = self.make_confirmed_lesson()
+        self.client.force_login(self.tutor_user)
+        response = self.client.get(
+            reverse("bookings:my_schedule"),
+            {"tab": "past"},
+        )
+        self.assertContains(response, "Needs outcome")
+        self.assertTrue(response.context["page_obj"].object_list[0].needs_outcome)

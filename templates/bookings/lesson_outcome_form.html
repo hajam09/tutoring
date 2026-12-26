@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_correction %}Correct{% else %}Record{% endif %} lesson outcome | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>{% if is_correction %}Correct lesson outcome{% else %}Record lesson outcome{% endif %}</h1>
+    <p>
+        {{ lesson.subject.name }} —
+        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
+    </p>
+    <form method="post" class="vstack gap-3">
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}
+            <div class="text-danger">{{ error }}</div>
+        {% endfor %}
+        <div>
+            <label class="form-label" for="{{ form.status.id_for_label }}">
+                {{ form.status.label }}
+            </label>
+            {{ form.status }}
+            {% for error in form.status.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div>
+            <label class="form-label" for="{{ form.progress_notes.id_for_label }}">
+                {{ form.progress_notes.label }}
+            </label>
+            {{ form.progress_notes }}
+            {% for error in form.progress_notes.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div>
+            <label class="form-label" for="{{ form.homework.id_for_label }}">
+                {{ form.homework.label }}
+            </label>
+            {{ form.homework }}
+            {% if form.homework.help_text %}
+                <div class="form-text">{{ form.homework.help_text }}</div>
+            {% endif %}
+            {% for error in form.homework.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div class="form-check">
+            {{ form.confirm }}
+            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                I confirm this lesson outcome and any notes.
+            </label>
+            {% for error in form.confirm.errors %}
+                <div class="text-danger">{{ error }}</div>
+            {% endfor %}
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" type="submit">Save outcome</button>
+            <a class="btn btn-outline-secondary"
+               href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                Go back
+            </a>
+        </div>
+    </form>
+{% endblock %}

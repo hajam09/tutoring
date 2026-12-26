@@ -1229,11 +1229,13 @@ URL_ACCESS_TABLE = {
     "bookings:lesson_detail": "lesson_detail",
     "bookings:lesson_requests": User.Role.TUTOR,
     "bookings:respond_to_lesson": "lesson_action",
+    "bookings:my_schedule": "lesson_my",
     "bookings:my_lessons": "lesson_my",
     "bookings:cancel_lesson": "lesson_participant_action",
     "bookings:reschedule_lesson": "lesson_participant_action",
     "bookings:decide_reschedule": "lesson_participant_action",
     "bookings:withdraw_reschedule": "lesson_participant_action",
+    "bookings:lesson_outcome": "lesson_outcome",
 }
 
 
@@ -1386,6 +1388,7 @@ class TableDrivenPermissionsTests(TestCase):
             },
             "bookings:cancel_lesson": {"lesson_id": 999999},
             "bookings:reschedule_lesson": {"lesson_id": 999999},
+            "bookings:lesson_outcome": {"lesson_id": 999999},
             "bookings:decide_reschedule": {
                 "reschedule_id": 999999,
                 "decision": "accept",
@@ -1532,6 +1535,8 @@ class TableDrivenPermissionsTests(TestCase):
                     elif policy == "lesson_action":
                         expected_status = 404 if user_kind == "tutor" else 403
                         self.assertEqual(response.status_code, expected_status)
+                    elif policy == "lesson_outcome":
+                        self.assertEqual(response.status_code, 404)
                     elif policy == "lesson_participant_action":
                         self.assertEqual(response.status_code, 404)
                     elif policy == "lesson_my":
@@ -2329,6 +2334,9 @@ class ParentDashboardChildrenTests(TestCase):
         self.assertContains(response, "Schedule")
         self.assertContains(response, "Lessons")
         self.assertContains(response, "Payments")
+        self.assertContains(response, "View upcoming schedule")
+        self.assertContains(response, "View past lessons")
+        self.assertEqual(response.content.decode().count("Coming later."), 1)
         self.assertNotContains(response, "Edit child")
 
     def test_child_page_returns_404_for_other_parent_and_nonapproved_statuses(self):

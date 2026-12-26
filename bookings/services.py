@@ -483,6 +483,98 @@ def decline_lesson_request(*, lesson_id, tutor_user, reason=""):
         return lesson
 
 
+def record_lesson_outcome(
+    *,
+    lesson_id,
+    tutor_user,
+    status,
+    progress_notes="",
+    homework="",
+):
+    if tutor_user.role != User.Role.TUTOR or not tutor_user.is_active:
+        raise LessonNotFound
+    if status not in {Lesson.Status.COMPLETED, Lesson.Status.NO_SHOW}:
+        raise LessonDecisionError("Choose a valid lesson outcome.")
+
+    progress_notes = progress_notes.strip()
+    homework = homework.strip()
+    for value, label in (
+        (progress_notes, "Progress notes"),
+        (homework, "Homework"),
+    ):
+        if len(value) > 2000:
+            raise LessonDecisionError(f"{label} cannot exceed 2000 characters.")
+        try:
+            validate_public_tutor_text(value)
+        except ValidationError as error:
+            raise LessonDecisionError(
+                "Do not include email addresses, phone numbers or links."
+            ) from error
+
+    with transaction.atomic():
+        lesson = (
+            Lesson.objects.select_for_update()
+            .filter(pk=lesson_id, tutor__user=tutor_user)
+            .first()
+        )
+        if lesson is None:
+            raise LessonNotFound
+
+        now = timezone.now()
+        if (
+            lesson.status == Lesson.Status.CONFIRMED
+            and lesson.outcome_at is None
+        ):
+            lesson_end = lesson.start_at + timedelta(
+                minutes=lesson.duration_minutes,
+            )
+            if now <= lesson_end:
+                raise LessonDecisionError(
+                    "A lesson outcome can only be recorded after the lesson ends."
+                )
+            lesson.outcome_at = now
+        elif (
+            lesson.status in {
+                Lesson.Status.COMPLETED,
+                Lesson.Status.NO_SHOW,
+            }
+            and lesson.outcome_at is not None
+        ):
+            if now > lesson.outcome_at + timedelta(days=7):
+                raise LessonDecisionError(
+                    "The outcome can only be corrected within seven days."
+                )
+        else:
+            raise LessonDecisionError(
+                "Only an ended confirmed lesson can receive an outcome."
+            )
+
+        lesson.status = status
+        if status == Lesson.Status.COMPLETED:
+            lesson.progress_notes = progress_notes
+            lesson.homework = homework
+            lesson.notes_updated_at = now
+        else:
+            lesson.progress_notes = ""
+            lesson.homework = ""
+            lesson.notes_updated_at = None
+        lesson.outcome_changed_by = tutor_user
+        lesson.outcome_changed_at = now
+        lesson.save(
+            update_fields=(
+                "status",
+                "outcome_at",
+                "outcome_changed_by",
+                "outcome_changed_at",
+                "progress_notes",
+                "homework",
+                "notes_updated_at",
+                "updated_at",
+            ),
+        )
+        return lesson
+
+
 def _participant_lesson_snapshot(lesson_id):
     lesson = (
         Lesson.objects.select_related("tutor", "student")

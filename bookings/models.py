@@ -74,6 +74,28 @@ class Lesson(BaseModel):
     )
     cancellation_is_late = models.BooleanField(default=False)
     is_system_cancellation = models.BooleanField(default=False)
+    outcome_at = models.DateTimeField(blank=True, null=True)
+    outcome_changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="changed_lesson_outcomes",
+        blank=True,
+        null=True,
+    )
+    outcome_changed_at = models.DateTimeField(blank=True, null=True)
+    progress_notes = models.CharField(
+        max_length=2000,
+        blank=True,
+        default="",
+        validators=[validate_public_tutor_text],
+    )
+    homework = models.CharField(
+        max_length=2000,
+        blank=True,
+        default="",
+        validators=[validate_public_tutor_text],
+    )
+    notes_updated_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         ordering = ("start_at", "pk")

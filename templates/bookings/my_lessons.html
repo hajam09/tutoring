@@ -1,33 +1,118 @@
 {% extends "base.html" %}
 
-{% block title %}My lessons | Tutoring{% endblock %}
+{% block title %}My schedule | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>My lessons</h1>
-    {% if lessons %}
-        <div class="list-group">
-            {% for lesson in lessons %}
-                <a class="list-group-item list-group-item-action"
-                   href="{% url 'bookings:lesson_detail' lesson.pk %}">
-                    <span class="fw-semibold">
-                        {{ lesson.subject.name }} — {{ lesson.get_level_display }}
-                    </span>
-                    <span class="d-block">
-                        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
-                    </span>
-                    {% if user.role == "TUTOR" %}
-                        <span class="d-block">Student: {{ lesson.student.first_name }}</span>
-                    {% else %}
-                        <span class="d-block">
-                            Tutor: {{ lesson.tutor.user.first_name }}
-                            {{ lesson.tutor.user.last_name|slice:":1" }}.
-                        </span>
-                    {% endif %}
-                    <span class="d-block">{{ lesson.get_status_display }}</span>
-                </a>
-            {% endfor %}
+    <h1>My schedule</h1>
+    <p>Times are shown in UK local time, including GMT and BST.</p>
+
+    <nav aria-label="Schedule period" class="nav nav-tabs mb-3">
+        <a class="nav-link{% if tab == 'upcoming' %} active{% endif %}"
+           href="{{ tab_urls.upcoming }}"{% if tab == "upcoming" %} aria-current="page"{% endif %}>
+            Upcoming
+        </a>
+        <a class="nav-link{% if tab == 'past' %} active{% endif %}"
+           href="{{ tab_urls.past }}"{% if tab == "past" %} aria-current="page"{% endif %}>
+            Past
+        </a>
+    </nav>
+
+    <form method="get" class="row g-3 align-items-end mb-4">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        {% if filter_form.child %}
+            <div class="col-12 col-md-4">
+                <label class="form-label" for="{{ filter_form.child.id_for_label }}">
+                    {{ filter_form.child.label }}
+                </label>
+                {{ filter_form.child }}
+                {{ filter_form.child.errors }}
+            </div>
+        {% endif %}
+        <div class="col-12 col-md-4">
+            <label class="form-label" for="{{ filter_form.status.id_for_label }}">
+                {{ filter_form.status.label }}
+            </label>
+            {{ filter_form.status }}
+            {{ filter_form.status.errors }}
         </div>
+        <div class="col-auto">
+            <button class="btn btn-primary" type="submit">Apply filters</button>
+            <a class="btn btn-outline-secondary" href="?tab={{ tab }}">Clear filters</a>
+        </div>
+    </form>
+
+    {% if groups %}
+        {% for group in groups %}
+            <section class="mb-4" aria-labelledby="schedule-date-{{ forloop.counter }}">
+                <h2 class="h4" id="schedule-date-{{ forloop.counter }}">
+                    {{ group.date|date:"l j F Y" }}
+                </h2>
+                <div class="list-group">
+                    {% for lesson in group.lessons %}
+                        <a class="list-group-item list-group-item-action"
+                           href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                            <span class="fw-semibold">
+                                {{ lesson.subject.name }} — {{ lesson.get_level_display }}
+                            </span>
+                            <span class="d-block">
+                                {{ lesson.start_at|date:"H:i T" }}
+                            </span>
+                            {% if user.role == "TUTOR" %}
+                                <span class="d-block">
+                                    Student: {{ lesson.student.first_name }}
+                                    {{ lesson.student.last_name|slice:":1" }}.
+                                </span>
+                            {% elif user.role == "PARENT" %}
+                                <span class="d-block">
+                                    Child: {{ lesson.student.first_name }}
+                                    {{ lesson.student.last_name|slice:":1" }}.
+                                </span>
+                            {% else %}
+                                <span class="d-block">
+                                    Tutor: {{ lesson.tutor.user.first_name }}
+                                    {{ lesson.tutor.user.last_name|slice:":1" }}.
+                                </span>
+                            {% endif %}
+                            <span class="d-block">
+                                {{ lesson.get_status_display }}
+                                {% if lesson.is_expired_request %} — expired{% endif %}
+                            </span>
+                            {% if lesson.needs_outcome %}
+                                <span class="d-block fw-semibold">Needs outcome</span>
+                            {% endif %}
+                        </a>
+                    {% endfor %}
+                </div>
+            </section>
+        {% endfor %}
+        {% if page_obj.paginator.num_pages > 1 %}
+            <nav aria-label="Schedule pages">
+                <ul class="pagination">
+                    {% if page_obj.has_previous %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?{{ pagination_query }}&amp;page={{ page_obj.previous_page_number }}">
+                                Previous
+                            </a>
+                        </li>
+                    {% endif %}
+                    <li class="page-item active" aria-current="page">
+                        <span class="page-link">
+                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                        </span>
+                    </li>
+                    {% if page_obj.has_next %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?{{ pagination_query }}&amp;page={{ page_obj.next_page_number }}">
+                                Next
+                            </a>
+                        </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
     {% else %}
-        <p>You have no lessons.</p>
+        <p>No lessons found for this schedule view.</p>
     {% endif %}
 {% endblock %}

@@ -45,11 +45,19 @@
 
     <section class="mt-4" aria-labelledby="schedule-heading">
         <h2 id="schedule-heading">Schedule</h2>
-        <p>Coming later.</p>
+        <p>See upcoming lessons scheduled for {{ child.first_name }}.</p>
+        <a class="btn btn-outline-primary"
+           href="{% url 'bookings:my_schedule' %}?tab=upcoming&amp;child={{ child.pk }}">
+            View upcoming schedule
+        </a>
     </section>
     <section class="mt-4" aria-labelledby="lessons-heading">
         <h2 id="lessons-heading">Lessons</h2>
-        <p>Coming later.</p>
+        <p>Review previous lessons for {{ child.first_name }}.</p>
+        <a class="btn btn-outline-primary"
+           href="{% url 'bookings:my_schedule' %}?tab=past&amp;child={{ child.pk }}">
+            View past lessons
+        </a>
     </section>
     <section class="mt-4" aria-labelledby="payments-heading">
         <h2 id="payments-heading">Payments</h2>

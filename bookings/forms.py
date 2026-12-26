@@ -13,6 +13,8 @@ from tutors.models import (
     validate_public_tutor_text,
 )
 
+from .models import Lesson
+
 UK_TIME_ZONE = ZoneInfo("Europe/London")
 
 
@@ -131,6 +133,45 @@ class LessonDecisionForm(forms.Form):
     )
 
 
+class LessonOutcomeForm(forms.Form):
+    confirm = forms.BooleanField(
+        required=True,
+        label="I confirm this outcome",
+    )
+    status = forms.ChoiceField(
+        choices=(
+            (Lesson.Status.COMPLETED, "Completed"),
+            (Lesson.Status.NO_SHOW, "No show"),
+        ),
+        label="Outcome",
+    )
+    progress_notes = forms.CharField(
+        required=False,
+        max_length=2000,
+        strip=True,
+        validators=[validate_public_tutor_text],
+        widget=forms.Textarea(attrs={"rows": 5}),
+        label="Progress notes",
+    )
+    homework = forms.CharField(
+        required=False,
+        max_length=2000,
+        strip=True,
+        validators=[validate_public_tutor_text],
+        widget=forms.Textarea(attrs={"rows": 5}),
+        label="Homework",
+        help_text="Describe homework in words. Do not include contact details or links.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name != "confirm":
+                field.widget.attrs["class"] = (
+                    "form-select" if name == "status" else "form-control"
+                )
+
+
 class ActionConfirmationForm(forms.Form):
     confirm = forms.BooleanField(
         required=True,
@@ -164,3 +205,23 @@ class RescheduleRequestForm(ActionConfirmationForm):
         super().__init__(*args, **kwargs)
         for name in ("new_start_at", "reason"):
             self.fields[name].widget.attrs["class"] = "form-control"
+
+
+class LessonScheduleFilterForm(forms.Form):
+    status = forms.ChoiceField(
+        required=False,
+        choices=(("", "All statuses"), *Lesson.Status.choices),
+        label="Status",
+    )
+
+    def __init__(self, *args, children=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if children is not None:
+            self.fields["child"] = forms.ModelChoiceField(
+                queryset=children,
+                required=False,
+                empty_label="All approved children",
+                label="Child",
+            )
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-select"
