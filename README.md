@@ -29,6 +29,15 @@ database. Run `python manage.py migrate` to create the database tables. With
 server console to prevent verification tokens and personal details entering
 logs. Configure an email backend if you need to deliver development emails.
 
+## Local demo data
+
+With `DEBUG=True`, create repeatable tutor, student and parent accounts with
+`python manage.py seed_demo_data`. It creates 100 accounts by default; use
+`--users 20` and `--seed 7` to change the count and random seed. Generated
+new accounts use the password `Tutoring-demo-123!` by default; override it
+with `--password`. The command does not delete or reset existing accounts and
+can be rerun safely.
+
 The Terms and Privacy pages currently contain marked placeholders, not final
 legal wording. Increment `TERMS_VERSION` or `PRIVACY_NOTICE_VERSION` when the
 corresponding approved notice changes; signed-in users must then accept it
