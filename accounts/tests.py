@@ -1271,6 +1271,12 @@ URL_ACCESS_TABLE = {
     "bookings:withdraw_reschedule": "lesson_participant_action",
     "bookings:lesson_outcome": "lesson_outcome",
     "payments:list": "payment_list",
+    "payments:earnings": User.Role.TUTOR,
+    "payments:receipt": "payment_receipt",
+    "payments:checkout": "payment_checkout",
+    "payments:return": "authenticated",
+    "payments:stripe_webhook": "public",
+    "payments:stripe_refund": "payment_stripe_refund",
     "payments:record": "payment_action",
     "payments:refund": "payment_action",
     "payments:reverse": "payment_action",
@@ -1460,6 +1466,9 @@ class TableDrivenPermissionsTests(TestCase):
             "bookings:reschedule_lesson": {"lesson_id": 999999},
             "bookings:lesson_outcome": {"lesson_id": 999999},
             "payments:record": {"lesson_id": 999999},
+            "payments:receipt": {"entry_id": 999999},
+            "payments:checkout": {"lesson_id": 999999},
+            "payments:stripe_refund": {"checkout_id": 999999},
             "payments:refund": {"lesson_id": 999999},
             "payments:reverse": {"entry_id": 999999},
             "community:report_tutor": {
@@ -1585,6 +1594,11 @@ class TableDrivenPermissionsTests(TestCase):
         }:
             return self.client.post(url)
         if route_name in {
+            "payments:checkout",
+            "payments:stripe_refund",
+        }:
+            return self.client.post(url, {"confirm": "on"})
+        if route_name in {
             "payments:record",
             "payments:refund",
             "payments:reverse",
@@ -1675,12 +1689,21 @@ class TableDrivenPermissionsTests(TestCase):
                             else 200
                         )
                         self.assertEqual(response.status_code, expected_status)
+                    elif policy == "payment_receipt":
+                        self.assertEqual(response.status_code, 404)
                     elif policy == "payment_action":
                         expected_status = (
                             302
                             if route_name == "payments:reverse"
                             and user_kind in {"tutor", "admin"}
                             else 404
+                        )
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "payment_checkout":
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "payment_stripe_refund":
+                        expected_status = (
+                            302 if user_kind == "admin" else 404
                         )
                         self.assertEqual(response.status_code, expected_status)
                     elif policy == "report_tutor":

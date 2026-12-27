@@ -4,6 +4,9 @@
 
 {% block content %}
     <h1>Payments</h1>
+    {% if is_tutor %}
+        <p><a href="{% url 'payments:earnings' %}">View earnings</a></p>
+    {% endif %}
     <p>Total outstanding: £{{ outstanding_total|floatformat:2 }}</p>
 
     {% if children %}
@@ -51,6 +54,24 @@
                         {% endif %}
                         <p class="mb-1">Amount: £{{ lesson.amount|floatformat:2 }}</p>
                         <p class="mb-2">Status: {{ lesson.payment_status }}</p>
+                        {% if lesson.stripe_refund_flags %}
+                            <p class="alert alert-warning py-2">
+                                Stripe payment requires staff review for a refund.
+                            </p>
+                        {% endif %}
+                        {% if lesson.can_pay_online %}
+                            <form method="post"
+                                  action="{% url 'payments:checkout' lesson.pk %}"
+                                  class="mb-3">
+                                {% csrf_token %}
+                                <button class="btn btn-primary"
+                                        type="submit"
+                                        name="confirm"
+                                        value="on">
+                                    Pay now with Stripe
+                                </button>
+                            </form>
+                        {% endif %}
                         {% if lesson.can_record_payment %}
                             <form method="post"
                                   action="{% url 'payments:record' lesson.pk %}"
@@ -141,10 +162,16 @@
                                             £{{ entry.amount|floatformat:2 }} via
                                             {{ entry.get_method_display }},
                                             {{ entry.created_at|date:"j M Y H:i" }}
+                                            {% if entry.can_download_receipt %}
+                                                <a href="{% url 'payments:receipt' entry.pk %}">
+                                                    Download receipt
+                                                </a>
+                                            {% endif %}
                                             {% if entry.recorded_by_id == user.pk %}
                                                 (recorded by you)
                                             {% endif %}
                                             {% if lesson.can_reverse_entry and entry.type != "REVERSAL" and entry.pk in lesson.reversible_entry_ids %}
+                                                {% if entry.method != "STRIPE" %}
                                                 <form method="post"
                                                       action="{% url 'payments:reverse' entry.pk %}"
                                                       class="d-inline">
@@ -156,12 +183,26 @@
                                                         Reverse mistake
                                                     </button>
                                                 </form>
+                                                {% endif %}
                                             {% endif %}
                                         </li>
                                     {% endfor %}
                                 </ol>
                             </details>
                         {% endif %}
+                        {% for checkout in lesson.stripe_refunds %}
+                            <form method="post"
+                                  action="{% url 'payments:stripe_refund' checkout.pk %}"
+                                  class="border-top pt-3 mt-3">
+                                {% csrf_token %}
+                                <button class="btn btn-outline-danger"
+                                        type="submit"
+                                        name="confirm"
+                                        value="on">
+                                    Refund Stripe payment
+                                </button>
+                            </form>
+                        {% endfor %}
                     </div>
                 </article>
             {% endfor %}

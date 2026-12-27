@@ -9,7 +9,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.utils import timezone
 
 from bookings.models import Lesson
@@ -29,6 +29,7 @@ from tutors.models import (
     TutorProfile,
     TutorQualification,
 )
+from payments.models import PaymentEntry
 
 from .models import (
     DataExportAudit,
@@ -185,7 +186,13 @@ def _user_export(user):
             Q(student=user) | Q(booked_by=user) | Q(tutor__user=user)
         )
         .select_related("student", "tutor__user", "subject", "booked_by")
-        .prefetch_related("payment_entries")
+        .prefetch_related(
+            Prefetch(
+                "payment_entries",
+                queryset=PaymentEntry.objects.select_related("receipt"),
+            ),
+            "stripe_checkouts",
+        )
         .order_by("start_at", "pk")
     )
     for lesson in lessons:
@@ -210,8 +217,24 @@ def _user_export(user):
                         "amount": str(entry.amount),
                         "method": entry.method,
                         "created_at": _serializable(entry.created_at),
+                        "receipt_number": (
+                            entry.receipt.receipt_number
+                            if entry.type != PaymentEntry.Type.REVERSAL
+                            and hasattr(entry, "receipt")
+                            else None
+                        ),
                     }
                     for entry in lesson.payment_entries.all()
+                ],
+                "online_payments": [
+                    {
+                        "amount": str(checkout.amount),
+                        "currency": checkout.currency,
+                        "status": checkout.status,
+                        "refund_required": checkout.refund_required,
+                        "created_at": _serializable(checkout.created_at),
+                    }
+                    for checkout in lesson.stripe_checkouts.all()
                 ],
             }
         )

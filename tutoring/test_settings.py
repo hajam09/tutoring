@@ -2,6 +2,8 @@ import os
 
 os.environ["SECRET_KEY"] = "test-only-secret-key"
 os.environ["DEBUG"] = "False"
+os.environ["STRIPE_SECRET_KEY"] = ""
+os.environ["STRIPE_WEBHOOK_SECRET"] = ""
 
 from .settings import *  # noqa: F403
 

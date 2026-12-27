@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Tutor earnings | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Tutor earnings</h1>
+    <form method="get" class="row g-2 align-items-end mb-4">
+        <div class="col-auto">
+            <label class="form-label" for="id_month">Month</label>
+            <input class="form-control"
+                   id="id_month"
+                   type="month"
+                   name="month"
+                   value="{{ month }}">
+        </div>
+        <div class="col-auto">
+            <button class="btn btn-primary" type="submit">Show month</button>
+        </div>
+    </form>
+
+    <div class="table-responsive">
+        <table class="table">
+            <caption>Earnings for {{ month }}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Payment method</th>
+                    <th scope="col">Received</th>
+                    <th scope="col">Refunded</th>
+                    <th scope="col">Net</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <th scope="row">Stripe</th>
+                    <td>£{{ totals.stripe.received|floatformat:2 }}</td>
+                    <td>£{{ totals.stripe.refunded|floatformat:2 }}</td>
+                    <td>£{{ totals.stripe.net|floatformat:2 }}</td>
+                </tr>
+                <tr>
+                    <th scope="row">Manual</th>
+                    <td>£{{ totals.manual.received|floatformat:2 }}</td>
+                    <td>£{{ totals.manual.refunded|floatformat:2 }}</td>
+                    <td>£{{ totals.manual.net|floatformat:2 }}</td>
+                </tr>
+                <tr>
+                    <th scope="row">Total</th>
+                    <td>£{{ totals.total.received|floatformat:2 }}</td>
+                    <td>£{{ totals.total.refunded|floatformat:2 }}</td>
+                    <td>£{{ totals.total.net|floatformat:2 }}</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <p>Total outstanding: £{{ totals.outstanding_total|floatformat:2 }}</p>
+{% endblock %}

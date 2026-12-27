@@ -44,6 +44,21 @@ Contact enquiries are stored for staff follow-up and emailed to active staff
 accounts. The public form allows five submissions per IP address per hour.
 Staff can review and mark enquiries handled in the Django admin.
 
+## Stripe Checkout local testing
+
+Checkout is restricted to Stripe test-mode keys. Set `STRIPE_SECRET_KEY` to a
+test secret key in `.env`; live and non-test keys prevent Django from starting.
+Run the app locally, then in another terminal run:
+
+```powershell
+stripe login
+stripe listen --forward-to localhost:8000/payments/webhook/stripe/
+```
+
+Copy the `whsec_...` value printed by `stripe listen` into
+`STRIPE_WEBHOOK_SECRET` in `.env`, then restart Django. Use Stripe test mode
+only; never put live keys or card details in the repository.
+
 Tutor questions are private until answered; answered questions are public
 unless hidden by permitted staff. Questions are included in the asker’s export,
 and deletion anonymizes and hides the asker’s question. A tutor’s own answer is

@@ -1,23 +1,37 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from django.test import override_settings
 
 from accounts.models import ParentLink
 from bookings.models import Lesson
 from tutors.models import Subject, TeachingLevel
 
-from .models import PaymentEntry
+from .models import (
+    PaymentEntry,
+    PaymentReceipt,
+    StripeCheckout,
+    StripeWebhookEvent,
+)
 from .services import (
     PaymentActionError,
+    create_checkout_session,
+    get_payment_receipt,
     payment_status,
+    process_stripe_event,
     record_payment,
     record_refund,
+    render_payment_receipt,
     reverse_payment_entry,
+    request_stripe_refund,
+    tutor_monthly_earnings,
 )
 
 User = get_user_model()
@@ -331,3 +345,374 @@ class PaymentPageTests(PaymentFixtureMixin, TestCase):
             ).count(),
             1,
         )
+
+
+class StripeCheckoutTests(PaymentFixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.lesson = self.make_lesson()
+        self.client_api = Mock()
+        self.client_api.v1.checkout.sessions.create.return_value = SimpleNamespace(
+            id="cs_test_123",
+            url="https://checkout.stripe.com/c/pay/cs_test_123",
+            expires_at=int((timezone.now() + timedelta(hours=1)).timestamp()),
+        )
+
+    def checkout(self, *, lesson=None, actor=None):
+        return create_checkout_session(
+            lesson_id=(lesson or self.lesson).pk,
+            actor=actor or self.student,
+            success_url="https://example.test/payments/checkout/return/",
+            cancel_url="https://example.test/payments/checkout/return/",
+        )
+
+    @patch("payments.services._stripe_client")
+    def test_adult_student_can_create_and_reuse_gbp_session_without_personal_data(
+        self,
+        stripe_client,
+    ):
+        stripe_client.return_value = self.client_api
+        checkout = self.checkout()
+        self.assertEqual(checkout.payer, self.student)
+        self.assertEqual(checkout.amount, self.lesson.amount)
+        self.assertEqual(checkout.currency, "GBP")
+        self.assertEqual(checkout.session_id, "cs_test_123")
+        self.assertEqual(self.checkout().pk, checkout.pk)
+        self.client_api.v1.checkout.sessions.create.assert_called_once()
+        params = self.client_api.v1.checkout.sessions.create.call_args.args[0]
+        self.assertEqual(params["line_items"][0]["price_data"]["currency"], "gbp")
+        self.assertEqual(
+            params["line_items"][0]["price_data"]["unit_amount"],
+            4000,
+        )
+        self.assertEqual(params["metadata"], {"lesson_id": str(self.lesson.pk)})
+        self.assertNotIn("customer_email", params)
+        self.assertNotIn("student", str(params).lower())
+
+    @patch("payments.services._stripe_client")
+    def test_parent_can_pay_only_for_a_linked_minor(self, stripe_client):
+        stripe_client.return_value = self.client_api
+        minor = self.create_student(
+            "stripe.minor@example.com",
+            timezone.localdate() - timedelta(days=12 * 365),
+        )
+        lesson = self.make_lesson(student=minor)
+        ParentLink.objects.create(
+            student=minor,
+            parent=self.parent,
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+        )
+        parent_checkout = self.checkout(lesson=lesson, actor=self.parent)
+        self.assertEqual(parent_checkout.payer, self.parent)
+
+        other_parent = User.objects.create_user(
+            email="stripe.other.parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        with self.assertRaisesMessage(PaymentActionError, "cannot pay"):
+            self.checkout(lesson=lesson, actor=other_parent)
+        with self.assertRaisesMessage(PaymentActionError, "cannot pay"):
+            self.checkout(lesson=lesson, actor=minor)
+
+    @patch("payments.services._stripe_client")
+    def test_manual_payment_race_is_flagged_and_stripe_payment_is_kept(
+        self,
+        stripe_client,
+    ):
+        stripe_client.return_value = self.client_api
+        checkout = self.checkout()
+        record_payment(
+            lesson_id=self.lesson.pk,
+            tutor_user=self.tutor_user,
+            method=PaymentEntry.Method.CASH,
+        )
+        event = self.completed_event(checkout, event_id="evt_manual_overlap")
+        self.assertTrue(process_stripe_event(event))
+        checkout.refresh_from_db()
+        self.assertTrue(checkout.refund_required)
+        stripe_entry = PaymentEntry.objects.get(method=PaymentEntry.Method.STRIPE)
+        self.assertEqual(stripe_entry.type, PaymentEntry.Type.PAID)
+        self.assertEqual(
+            PaymentEntry.objects.filter(type=PaymentEntry.Type.PAID).count(),
+            2,
+        )
+
+    @patch("payments.services._stripe_client")
+    def test_webhook_checks_amount_and_is_idempotent_and_out_of_order(
+        self,
+        stripe_client,
+    ):
+        stripe_client.return_value = self.client_api
+        checkout = self.checkout()
+        bad_event = self.completed_event(
+            checkout,
+            event_id="evt_wrong_amount",
+            amount_total=3999,
+        )
+        with self.assertRaisesMessage(PaymentActionError, "amount or currency"):
+            process_stripe_event(bad_event)
+        self.assertFalse(
+            StripeWebhookEvent.objects.filter(event_id="evt_wrong_amount").exists()
+        )
+
+        event = self.completed_event(checkout, event_id="evt_paid")
+        self.assertTrue(process_stripe_event(event))
+        self.assertFalse(process_stripe_event(event))
+        failed_event = {
+            "id": "evt_late_failure",
+            "type": "checkout.session.async_payment_failed",
+            "data": {"object": {"id": checkout.session_id}},
+        }
+        self.assertTrue(process_stripe_event(failed_event))
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.status, StripeCheckout.Status.PAID)
+        self.assertEqual(
+            PaymentEntry.objects.filter(method=PaymentEntry.Method.STRIPE).count(),
+            1,
+        )
+
+    @patch("payments.services._stripe_client")
+    def test_staff_refund_is_recorded_only_after_signed_stripe_refund_event(
+        self,
+        stripe_client,
+    ):
+        stripe_client.return_value = self.client_api
+        checkout = self.checkout()
+        self.assertTrue(
+            process_stripe_event(
+                self.completed_event(checkout, event_id="evt_paid_ref")
+            )
+        )
+        admin = User.objects.create_superuser(
+            email="stripe.staff@example.com",
+            password="Valid-password-123",
+        )
+        self.client_api.v1.refunds.create.return_value = SimpleNamespace(
+            id="re_test_123",
+        )
+        pending = request_stripe_refund(checkout_id=checkout.pk, actor=admin)
+        self.assertEqual(pending.status, StripeCheckout.Status.REFUND_PENDING)
+        params = self.client_api.v1.refunds.create.call_args.args[0]
+        self.assertEqual(params["amount"], 4000)
+        self.assertEqual(params["metadata"], {"lesson_id": str(self.lesson.pk)})
+        refund_event = {
+            "id": "evt_refund_success",
+            "type": "refund.updated",
+            "data": {
+                "object": {
+                    "id": "re_test_123",
+                    "status": "succeeded",
+                    "amount": 4000,
+                    "currency": "gbp",
+                    "payment_intent": "pi_test_123",
+                }
+            },
+        }
+        self.assertTrue(process_stripe_event(refund_event))
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.status, StripeCheckout.Status.REFUNDED)
+        self.assertEqual(
+            PaymentEntry.objects.filter(type=PaymentEntry.Type.REFUNDED).count(),
+            1,
+        )
+        stripe_paid = PaymentEntry.objects.get(type=PaymentEntry.Type.PAID)
+        with self.assertRaisesMessage(PaymentActionError, "cannot be reversed"):
+            reverse_payment_entry(entry_id=stripe_paid.pk, actor=admin)
+
+    def completed_event(self, checkout, *, event_id, amount_total=4000):
+        return {
+            "id": event_id,
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": checkout.session_id,
+                    "payment_status": "paid",
+                    "amount_total": amount_total,
+                    "currency": "gbp",
+                    "payment_intent": "pi_test_123",
+                }
+            },
+        }
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="whsec_test")
+    @patch("payments.views.stripe.Webhook.construct_event")
+    def test_webhook_signature_is_required(self, construct_event):
+        from django.test import Client
+
+        construct_event.side_effect = ValueError("bad signature")
+        response = Client().post(
+            reverse("payments:stripe_webhook"),
+            data=b"{}",
+            content_type="application/json",
+            HTTP_STRIPE_SIGNATURE="invalid",
+        )
+        self.assertEqual(response.status_code, 400)
+
+
+class PaymentReceiptTests(PaymentFixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.lesson = self.make_lesson()
+
+    def test_receipt_is_stable_pdf_and_private_to_permitted_people(self):
+        entry = record_payment(
+            lesson_id=self.lesson.pk,
+            tutor_user=self.tutor_user,
+            method=PaymentEntry.Method.BANK_TRANSFER,
+        )
+        receipt, loaded_entry = get_payment_receipt(
+            entry_id=entry.pk,
+            actor=self.student,
+        )
+        same_receipt, _ = get_payment_receipt(
+            entry_id=entry.pk,
+            actor=self.student,
+        )
+        self.assertEqual(receipt.pk, same_receipt.pk)
+        self.assertEqual(receipt.receipt_number, same_receipt.receipt_number)
+        self.assertTrue(render_payment_receipt(receipt, loaded_entry).startswith(b"%PDF"))
+        with self.assertRaisesMessage(ValidationError, "cannot be edited"):
+            receipt.save()
+
+        receipt_url = reverse("payments:receipt", args=(entry.pk,))
+        self.client.force_login(self.student)
+        response = self.client.get(receipt_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+
+        self.client.force_login(self.tutor_user)
+        self.assertEqual(self.client.get(receipt_url).status_code, 404)
+        with self.assertRaisesMessage(PaymentActionError, "Receipt not found"):
+            get_payment_receipt(entry_id=entry.pk, actor=self.tutor_user)
+        with self.assertRaisesMessage(PaymentActionError, "Receipt not found"):
+            get_payment_receipt(entry_id=entry.pk, actor=self.parent)
+        admin = User.objects.create_superuser(
+            email="receipt.admin@example.com",
+            password="Valid-password-123",
+        )
+        self.assertEqual(
+            get_payment_receipt(entry_id=entry.pk, actor=admin)[0].pk,
+            receipt.pk,
+        )
+        self.client.force_login(admin)
+        self.assertEqual(self.client.get(receipt_url).status_code, 200)
+
+    def test_parent_access_to_receipt_requires_current_approved_link(self):
+        minor = self.create_student(
+            "receipt.minor@example.com",
+            timezone.localdate() - timedelta(days=12 * 365),
+        )
+        lesson = self.make_lesson(student=minor)
+        link = ParentLink.objects.create(
+            student=minor,
+            parent=self.parent,
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+        )
+        entry = record_payment(
+            lesson_id=lesson.pk,
+            tutor_user=self.tutor_user,
+            method=PaymentEntry.Method.CASH,
+        )
+        self.assertEqual(
+            get_payment_receipt(entry_id=entry.pk, actor=self.parent)[1].pk,
+            entry.pk,
+        )
+        link.status = ParentLink.Status.ENDED
+        link.ended_at = timezone.now()
+        link.save(update_fields=("status", "ended_at", "updated_at"))
+        with self.assertRaisesMessage(PaymentActionError, "Receipt not found"):
+            get_payment_receipt(entry_id=entry.pk, actor=self.parent)
+
+class TutorEarningsTests(PaymentFixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.lesson = self.make_lesson()
+
+    def test_tutor_earnings_page_uses_uk_current_month(self):
+        self.client.force_login(self.tutor_user)
+        response = self.client.get(
+            reverse("payments:earnings"),
+            {"month": "2025-03"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Earnings for 2025-03")
+        self.assertContains(response, "Total outstanding")
+        self.assertEqual(
+            self.client.get(
+                reverse("payments:earnings"),
+                {"month": "2025-3"},
+            ).status_code,
+            400,
+        )
+
+    def create_entry_at(self, *, lesson, entry_type, method, instant, checkout=None):
+        with patch("django.utils.timezone.now", return_value=instant):
+            return PaymentEntry.objects.create(
+                lesson=lesson,
+                type=entry_type,
+                amount=lesson.amount,
+                method=method,
+                recorded_by=self.tutor_user,
+                payer=self.student,
+                stripe_checkout=checkout,
+                stripe_object_id=(
+                    f"pi-{instant.timestamp()}"
+                    if method == PaymentEntry.Method.STRIPE
+                    else None
+                ),
+            )
+
+    def test_earnings_use_uk_month_boundaries_and_decimal_totals_flatly(self):
+        stripe_lesson = self.make_lesson(offset=1)
+        april_lesson = self.make_lesson(offset=2)
+        self.make_lesson(offset=3)
+        stripe_checkout = StripeCheckout.objects.create(
+            lesson=stripe_lesson,
+            payer=self.student,
+            amount=stripe_lesson.amount,
+            status=StripeCheckout.Status.PAID,
+            payment_intent_id="pi_earnings",
+        )
+        self.create_entry_at(
+            lesson=self.lesson,
+            entry_type=PaymentEntry.Type.PAID,
+            method=PaymentEntry.Method.CASH,
+            instant=datetime(2025, 3, 1, 0, 30, tzinfo=datetime_timezone.utc),
+        )
+        self.create_entry_at(
+            lesson=stripe_lesson,
+            entry_type=PaymentEntry.Type.PAID,
+            method=PaymentEntry.Method.STRIPE,
+            instant=datetime(2025, 3, 30, 22, 30, tzinfo=datetime_timezone.utc),
+            checkout=stripe_checkout,
+        )
+        self.create_entry_at(
+            lesson=stripe_lesson,
+            entry_type=PaymentEntry.Type.REFUNDED,
+            method=PaymentEntry.Method.STRIPE,
+            instant=datetime(2025, 3, 30, 22, 45, tzinfo=datetime_timezone.utc),
+            checkout=stripe_checkout,
+        )
+        self.create_entry_at(
+            lesson=april_lesson,
+            entry_type=PaymentEntry.Type.PAID,
+            method=PaymentEntry.Method.BANK_TRANSFER,
+            instant=datetime(2025, 3, 31, 23, 30, tzinfo=datetime_timezone.utc),
+        )
+
+        with self.assertNumQueries(3):
+            totals = tutor_monthly_earnings(
+                tutor_user=self.tutor_user,
+                year=2025,
+                month=3,
+            )
+        self.assertEqual(totals["manual"]["received"], Decimal("40.00"))
+        self.assertEqual(totals["stripe"]["received"], Decimal("40.00"))
+        self.assertEqual(totals["stripe"]["refunded"], Decimal("40.00"))
+        self.assertEqual(totals["total"]["net"], Decimal("40.00"))
+        self.assertEqual(totals["outstanding_total"], Decimal("40.00"))

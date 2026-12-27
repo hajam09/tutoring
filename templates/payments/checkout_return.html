@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}Payment update | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Payment update</h1>
+    <p>
+        Stripe is processing the payment. Your lesson will be marked paid after
+        we receive confirmation. You can check its status on the
+        <a href="{% url 'payments:list' %}">Payments page</a>.
+    </p>
+{% endblock %}

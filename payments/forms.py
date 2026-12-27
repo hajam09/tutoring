@@ -3,9 +3,19 @@ from django import forms
 from .models import PaymentEntry
 
 
+class PaymentConfirmationForm(forms.Form):
+    confirm = forms.BooleanField(required=True)
+
+
 class PaymentEntryActionForm(forms.Form):
     confirm = forms.BooleanField(required=True)
-    method = forms.ChoiceField(choices=PaymentEntry.Method.choices)
+    method = forms.ChoiceField(
+        choices=tuple(
+            choice
+            for choice in PaymentEntry.Method.choices
+            if choice[0] != PaymentEntry.Method.STRIPE
+        )
+    )
     note = forms.CharField(
         required=False,
         max_length=500,
