@@ -11,7 +11,7 @@
     </p>
     <form method="post" class="vstack gap-3">
         {% csrf_token %}
-        {{ form.as_p }}
+        {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary align-self-start" type="submit">
             Create child account
         </button>

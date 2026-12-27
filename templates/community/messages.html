@@ -38,12 +38,15 @@
             {% endfor %}
         </div>
     {% else %}
-        <p>No conversations yet.</p>
+        <div class="surface-empty" role="status">
+        <h2 class="h5">No conversations yet</h2>
+        <p>When you start or receive a conversation, it will appear here.</p>
         {% if user.role == "STUDENT" or user.role == "PARENT" %}
             <a class="btn btn-outline-primary"
                href="{% url 'tutors:search' %}">
                 Find a tutor to message
             </a>
         {% endif %}
+        </div>
     {% endif %}
 {% endblock %}

@@ -144,6 +144,7 @@ def resend_verification(request):
         form = ResendVerificationForm(request.POST)
         if form.is_valid():
             now = timezone.now()
+            email_sent = False
             with transaction.atomic():
                 user = (
                     User.objects.select_for_update()
@@ -153,10 +154,18 @@ def resend_verification(request):
                 if user is not None and not user.is_email_verified:
                     sent_at = user.email_verification_sent_at
                     if (
-                        sent_at is None
+                        settings.DEBUG
+                        or sent_at is None
                         or now - sent_at >= EMAIL_VERIFICATION_RESEND_COOLDOWN
                     ):
                         send_verification_email(request, user, sent_at=now)
+                        email_sent = True
+            if settings.DEBUG and not email_sent:
+                messages.info(
+                    request,
+                    "No verification email was sent. In development, use an "
+                    "email address belonging to an unverified account.",
+                )
             return redirect("accounts:check_email")
     else:
         form = ResendVerificationForm()

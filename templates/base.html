@@ -1,86 +1,163 @@
+{% load static %}
 <!doctype html>
 <html lang="en-GB">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff">
     <title>{% block title %}Tutoring{% endblock %}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
           rel="stylesheet"
           integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
           crossorigin="anonymous">
+    <link href="{% static 'css/app.css' %}" rel="stylesheet">
 </head>
 <body class="d-flex min-vh-100 flex-column">
-    <header class="border-bottom">
-        <nav class="navbar navbar-expand-lg container" aria-label="Main navigation">
-            <a class="navbar-brand fw-semibold" href="{% url 'home' %}">Tutoring</a>
-            <div class="ms-auto d-flex align-items-center gap-3">
-                <a href="{% url 'tutors:search' %}">Find tutors</a>
-                <a href="{% url 'community:contact' %}">Contact us</a>
-                {% if user.is_authenticated %}
-                    <a href="{% url 'accounts:profile' %}">My profile</a>
-                    <a href="{% url 'notifications:list' %}">Notifications</a>
-                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
-                        <a href="{% url 'community:messages' %}">Messages</a>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="site-header sticky-top">
+        <nav class="navbar navbar-expand-lg container-xxl" aria-label="Main navigation">
+            <a class="navbar-brand" href="{% url 'home' %}">Tutoring</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#primary-navigation" aria-controls="primary-navigation"
+                    aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="primary-navigation">
+                <ul class="navbar-nav me-auto">
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.resolver_match.namespace == 'tutors' and request.resolver_match.url_name == 'search' %} active{% endif %}"
+                           href="{% url 'tutors:search' %}"
+                           {% if request.resolver_match.namespace == 'tutors' and request.resolver_match.url_name == 'search' %}aria-current="page"{% endif %}>Find tutors</a>
+                    </li>
+                    {% if user.is_authenticated %}
+                        <li class="nav-item">
+                            <a class="nav-link{% if request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'tutor_dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'student_dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'parent_dashboard' %} active{% endif %}"
+                               href="{% url 'accounts:dashboard' %}"
+                               {% if request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'tutor_dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'student_dashboard' or request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'parent_dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+                        </li>
+                        {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
+                            <li class="nav-item">
+                                <a class="nav-link{% if request.resolver_match.namespace == 'bookings' %} active{% endif %}"
+                                   href="{% url 'bookings:my_schedule' %}"
+                                   {% if request.resolver_match.namespace == 'bookings' %}aria-current="page"{% endif %}>Schedule</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link{% if request.resolver_match.namespace == 'community' and request.resolver_match.url_name == 'messages' %} active{% endif %}"
+                                   href="{% url 'community:messages' %}"
+                                   {% if request.resolver_match.namespace == 'community' and request.resolver_match.url_name == 'messages' %}aria-current="page"{% endif %}>Messages</a>
+                            </li>
+                        {% endif %}
+                    {% else %}
+                        <li class="nav-item">
+                            <a class="nav-link{% if request.resolver_match.namespace == 'community' and request.resolver_match.url_name == 'contact' %} active{% endif %}"
+                               href="{% url 'community:contact' %}">Contact</a>
+                        </li>
                     {% endif %}
-                    {% if user.role == "TUTOR" %}
-                        <a href="{% url 'tutors:my_badges' %}">My badges</a>
-                        <a href="{% url 'bookings:lesson_requests' %}">Lesson requests</a>
+                </ul>
+                <ul class="navbar-nav align-items-lg-center gap-lg-1">
+                    {% if user.is_authenticated %}
+                        {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" or user.role == "ADMIN" or perms.community.review_reports %}
+                            <li class="nav-item dropdown">
+                                <button class="nav-link dropdown-toggle" type="button"
+                                        id="workspace-menu" data-bs-toggle="dropdown"
+                                        aria-expanded="false">Workspace</button>
+                                <ul class="dropdown-menu dropdown-menu-lg-end" aria-labelledby="workspace-menu">
+                                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" or user.role == "ADMIN" %}
+                                        <li><a class="dropdown-item{% if request.resolver_match.namespace == 'payments' %} active{% endif %}"
+                                               href="{% url 'payments:list' %}">Payments</a></li>
+                                    {% endif %}
+                                    {% if user.role == "TUTOR" %}
+                                        <li><a class="dropdown-item{% if request.resolver_match.url_name == 'lesson_requests' %} active{% endif %}"
+                                               href="{% url 'bookings:lesson_requests' %}">Lesson requests</a></li>
+                                        <li><a class="dropdown-item{% if request.resolver_match.url_name == 'my_badges' %} active{% endif %}"
+                                               href="{% url 'tutors:my_badges' %}">My badges</a></li>
+                                    {% endif %}
+                                    {% if perms.community.review_reports %}
+                                        <li><a class="dropdown-item{% if request.resolver_match.url_name == 'staff_reports' %} active{% endif %}"
+                                               href="{% url 'community:staff_reports' %}">Reports</a></li>
+                                    {% endif %}
+                                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
+                                        <li><a class="dropdown-item{% if request.resolver_match.url_name == 'my_favourites' %} active{% endif %}"
+                                               href="{% url 'tutors:my_favourites' %}">Favourites</a></li>
+                                    {% endif %}
+                                </ul>
+                            </li>
+                        {% endif %}
+                        <li class="nav-item dropdown">
+                            <button class="nav-link dropdown-toggle" type="button"
+                                    id="account-menu" data-bs-toggle="dropdown"
+                                    aria-expanded="false">Account</button>
+                            <ul class="dropdown-menu dropdown-menu-lg-end" aria-labelledby="account-menu">
+                                <li><a class="dropdown-item{% if request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'profile' %} active{% endif %}"
+                                       href="{% url 'accounts:profile' %}">My profile</a></li>
+                                <li><a class="dropdown-item{% if request.resolver_match.namespace == 'notifications' %} active{% endif %}"
+                                       href="{% url 'notifications:list' %}">Notifications</a></li>
+                                <li><a class="dropdown-item"
+                                       href="{% url 'accounts:password_change' %}">Change password</a></li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li>
+                                    <form method="post" action="{% url 'accounts:logout' %}" class="px-3 py-1">
+                                        {% csrf_token %}
+                                        <button class="btn btn-outline-secondary w-100" type="submit">Log out</button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </li>
+                    {% else %}
+                        <li class="nav-item">
+                            <a class="nav-link{% if request.resolver_match.namespace == 'accounts' and request.resolver_match.url_name == 'login' %} active{% endif %}"
+                               href="{% url 'accounts:login' %}">Log in</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="btn btn-primary btn-sm ms-lg-2" href="{% url 'accounts:register' %}">Create account</a>
+                        </li>
                     {% endif %}
-                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" %}
-                        <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
-                    {% endif %}
-                    {% if user.role == "TUTOR" or user.role == "STUDENT" or user.role == "PARENT" or user.role == "ADMIN" %}
-                        <a href="{% url 'payments:list' %}">Payments</a>
-                    {% endif %}
-                    {% if perms.community.review_reports %}
-                        <a href="{% url 'community:staff_reports' %}">Reports</a>
-                    {% endif %}
-                    <a href="{% url 'tutors:my_favourites' %}">My favourites</a>
-                    <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
-                    <a href="{% url 'accounts:password_change' %}">Change password</a>
-                    <form method="post" action="{% url 'accounts:logout' %}" class="m-0">
-                        {% csrf_token %}
-                        <button class="btn btn-outline-secondary btn-sm" type="submit">
-                            Logout
-                        </button>
-                    </form>
-                {% else %}
-                    <a href="{% url 'accounts:login' %}">Login</a>
-                    <a class="btn btn-outline-primary btn-sm" href="{% url 'accounts:register' %}">
-                        Register
-                    </a>
-                {% endif %}
+                </ul>
             </div>
         </nav>
     </header>
 
-    <main class="container flex-grow-1 py-4">
+    <main id="main-content" class="container-xxl flex-grow-1 py-4 py-lg-5">
         {% if user.is_authenticated and not user.is_email_verified %}
             <div class="alert alert-warning" role="status">
-                Your email address is not verified.
-                <a href="{% url 'accounts:resend_verification' %}">
-                    Resend verification email
-                </a>
+                <strong>Verify your email address</strong> to access all account features.
+                <a class="alert-link" href="{% url 'accounts:resend_verification' %}">Resend verification email</a>
             </div>
         {% endif %}
         {% if messages %}
-            <div class="mb-4" aria-live="polite">
+            <div class="flash-messages mb-4" aria-live="polite" aria-atomic="false">
                 {% for message in messages %}
-                    <div class="alert alert-{{ message.tags|default:'info' }} mb-2" role="status">
-                        {{ message }}
-                    </div>
+                    {% if 'error' in message.tags %}
+                        <div class="alert alert-danger" role="alert">{{ message }}</div>
+                    {% elif 'success' in message.tags %}
+                        <div class="alert alert-success" role="status">{{ message }}</div>
+                    {% elif 'warning' in message.tags %}
+                        <div class="alert alert-warning" role="status">{{ message }}</div>
+                    {% else %}
+                        <div class="alert alert-info" role="status">{{ message }}</div>
+                    {% endif %}
                 {% endfor %}
             </div>
         {% endif %}
         {% block content %}{% endblock %}
     </main>
 
-    <footer class="border-top py-3">
-        <div class="container text-body-secondary">
-            &copy; {% now "Y" %} Tutoring ·
-            <a href="{% url 'accounts:terms' %}">Terms</a> ·
-            <a href="{% url 'accounts:privacy' %}">Privacy notice</a>
+    <footer class="site-footer mt-auto">
+        <div class="container-xxl d-flex flex-column flex-sm-row justify-content-between gap-2 py-3">
+            <span>&copy; {% now "Y" %} Tutoring</span>
+            <nav aria-label="Legal information">
+                <a href="{% url 'accounts:terms' %}">Terms</a>
+                <span aria-hidden="true">·</span>
+                <a href="{% url 'accounts:privacy' %}">Privacy notice</a>
+                {% if user.is_authenticated %}
+                    <span aria-hidden="true">·</span>
+                    <a href="{% url 'community:contact' %}">Contact</a>
+                {% endif %}
+            </nav>
         </div>
     </footer>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+            integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+            crossorigin="anonymous"></script>
 </body>
 </html>

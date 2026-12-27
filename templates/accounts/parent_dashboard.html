@@ -5,7 +5,7 @@
 
 {% block content %}
     <h1>Parent dashboard</h1>
-    <p>Welcome, {{ user.get_full_name }}.</p>
+    <p>Welcome, {{ user.get_full_name }}. Manage linked accounts and lesson arrangements here.</p>
     {% if parent_link_code %}
         <section aria-labelledby="parent-link-code-heading">
             <h2 id="parent-link-code-heading">Your link code</h2>
@@ -20,10 +20,8 @@
         <section class="mt-4" aria-labelledby="pending-parent-links-heading">
             <h2 id="pending-parent-links-heading">Link requests</h2>
             {% for link in pending_parent_links %}
-                <article class="border rounded p-3 mb-3">
-                    <p>
-                        {{ link.student.public_name }}
-                    </p>
+                <article class="surface-panel mb-3">
+                    <p class="mb-3">{{ link.student.public_name }}</p>
                     <form method="post"
                           action="{% url 'accounts:decide_parent_link' link.pk 'approved' %}"
                           class="d-inline">
@@ -44,7 +42,7 @@
         <section class="mt-4" aria-labelledby="children-heading">
             <h2 id="children-heading">Your children</h2>
             {% for child in approved_children %}
-                <article class="border rounded p-3 mb-3">
+                <article class="surface-panel mb-3">
                     <a class="d-flex align-items-center gap-3 text-decoration-none"
                        href="{% url 'accounts:parent_child_detail' child.student_profile.uuid %}">
                         {% if child.picture %}

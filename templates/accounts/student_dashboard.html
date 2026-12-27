@@ -3,8 +3,13 @@
 {% block title %}Student dashboard | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Student dashboard</h1>
-    <p>Welcome, {{ user.get_full_name }}.</p>
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-3 mb-4">
+        <div>
+            <h1>Student dashboard</h1>
+            <p class="mb-0">Welcome, {{ user.get_full_name }}. Manage your lessons and parent links here.</p>
+        </div>
+        <a class="btn btn-primary flex-shrink-0" href="{% url 'tutors:search' %}">Find a tutor</a>
+    </div>
     {% if unlinked_minor %}
         <div class="alert alert-warning" role="status">
             <p>
@@ -33,7 +38,7 @@
             <h2 id="request-parent-heading">Link to a parent</h2>
             <form method="post" action="{% url 'accounts:request_parent_link' %}">
                 {% csrf_token %}
-                {{ parent_code_form.as_p }}
+                {% include "shared/form_fields.html" with form=parent_code_form %}
                 <button class="btn btn-primary" type="submit">Request parent link</button>
             </form>
         </section>
@@ -42,8 +47,8 @@
         <section class="mt-4" aria-labelledby="parent-links-heading">
             <h2 id="parent-links-heading">Parent links</h2>
             {% for link in parent_links %}
-                <article class="border rounded p-3 mb-3">
-                    <p>
+                <article class="surface-panel mb-3">
+                    <p class="mb-2">
                         {{ link.parent.get_full_name }} &mdash; {{ link.parent.email }}
                         <span class="badge text-bg-secondary">{{ link.get_status_display }}</span>
                     </p>

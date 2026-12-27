@@ -15,7 +15,18 @@
                     <p>{{ row.badge_type.description }}</p>
                     <p><strong>Evidence guidance:</strong> {{ row.badge_type.evidence_guidance }}</p>
                     {% if row.application %}
-                        <p>Status: {{ row.application.get_status_display }}</p>
+                        <p>
+                            Status:
+                            {% if row.application.status == "APPROVED" %}
+                                <span class="badge text-bg-success">{{ row.application.get_status_display }}</span>
+                            {% elif row.application.status == "REJECTED" or row.application.status == "EXPIRED" %}
+                                <span class="badge text-bg-danger">{{ row.application.get_status_display }}</span>
+                            {% elif row.application.status == "PENDING" %}
+                                <span class="badge text-bg-warning">{{ row.application.get_status_display }}</span>
+                            {% else %}
+                                <span class="badge text-bg-secondary">{{ row.application.get_status_display }}</span>
+                            {% endif %}
+                        </p>
                         {% if row.application.status == "REJECTED" and row.application.rejection_reason %}
                             <p>Reason: {{ row.application.rejection_reason }}</p>
                         {% endif %}

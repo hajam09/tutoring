@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load form_ui %}
 
 {% block title %}Start a conversation | Tutoring{% endblock %}
 
@@ -31,9 +32,9 @@
         <label class="form-label" for="{{ form.body.id_for_label }}">
             Your message
         </label>
-        {{ form.body }}
-        {{ form.body.errors }}
-        <div class="form-text">{{ form.body.help_text }}</div>
+        {% render_field form.body %}
+        {% if form.body.errors %}<div class="invalid-feedback d-block" id="{{ form.body.auto_id }}_errors" role="alert">{{ form.body.errors }}</div>{% endif %}
+        <div class="form-text" id="{{ form.body.auto_id }}_help">{{ form.body.help_text }}</div>
         <button class="btn btn-primary mt-3" type="submit">Send message</button>
     </form>
 {% endblock %}

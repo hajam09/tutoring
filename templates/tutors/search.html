@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% load static %}
+{% load form_ui %}
 
 {% block title %}Find tutors | Tutoring{% endblock %}
 
 {% block content %}
     <h1>Find a tutor</h1>
-    <form method="get" class="border rounded p-3 mb-4">
+    <p>Use any combination of filters to find tutors that fit your needs.</p>
+    <form method="get" class="surface-panel mb-4">
+        <h2 class="h5">Search filters</h2>
         <div class="row g-3">
             {% for field in form %}
                 {% if field.name == "badges" %}
@@ -30,15 +33,15 @@
                         <label class="form-label" for="{{ field.id_for_label }}">
                             {{ field.label }}
                         </label>
-                        {{ field }}
+                        {% render_field field %}
                         {% for error in field.errors %}
-                            <div class="text-danger">{{ error }}</div>
+                            <div class="invalid-feedback d-block" id="{{ field.auto_id }}_errors" role="alert">{{ error }}</div>
                         {% endfor %}
                     </div>
                 {% endif %}
             {% endfor %}
             {% for error in form.non_field_errors %}
-                <div class="col-12 text-danger">{{ error }}</div>
+                <div class="col-12 text-danger" role="alert">{{ error }}</div>
             {% endfor %}
             <div class="col-12 d-flex flex-wrap gap-2">
                 <button class="btn btn-primary" type="submit">Search</button>
@@ -148,6 +151,6 @@
             </div>
         {% endif %}
     {% elif form.errors %}
-        <p class="text-danger">Correct the search filters to see results.</p>
+        <p class="text-danger" role="alert">Correct the highlighted filters to see results.</p>
     {% endif %}
 {% endblock %}

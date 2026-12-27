@@ -33,6 +33,18 @@ def environment_bool(name, default=False):
 
 
 DEBUG = environment_bool("DEBUG")
+EMAIL_BACKEND = (
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = environment_bool("EMAIL_USE_TLS", default=not DEBUG)
+EMAIL_USE_SSL = environment_bool("EMAIL_USE_SSL")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get("ALLOWED_HOSTS", "").split(",")
@@ -97,13 +109,24 @@ MIDDLEWARE = [
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["redact_sensitive_data"],
+        },
+    },
     "filters": {
         "redact_sensitive_data": {
             "()": "accounts.logging.RedactSensitiveDataFilter",
         },
     },
     "loggers": {
-        "django.server": {"filters": ["redact_sensitive_data"]},
+        "django.server": {
+            "handlers": ["console"],
+            "filters": ["redact_sensitive_data"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "django.request": {"filters": ["redact_sensitive_data"]},
     },
 }
@@ -121,6 +144,9 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
             ],
+            "libraries": {
+                "form_ui": "accounts.templatetags.form_ui",
+            },
         },
     },
 ]
@@ -179,9 +205,7 @@ AUTH_USER_MODEL = "accounts.User"
 LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:dashboard"
 
-if DEBUG:
-    EMAIL_BACKEND = "accounts.email_backend.RedactedConsoleEmailBackend"
-else:
+if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

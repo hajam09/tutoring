@@ -154,7 +154,7 @@
                     <input type="hidden" name="next" value="{{ request.get_full_path }}">
                     <h3 class="h5">Write a review</h3>
                     <p>Do not include personal information.</p>
-                    {{ review_form.as_p }}
+                    {% include "shared/form_fields.html" with form=review_form %}
                     <button class="btn btn-primary" type="submit">Submit review</button>
                 </form>
             {% endif %}
@@ -225,7 +225,7 @@
                                       class="mt-2">
                                     {% csrf_token %}
                                     <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                    {{ review_form.as_p }}
+                                    {% include "shared/form_fields.html" with form=review_form %}
                                     <button class="btn btn-primary" type="submit">Save changes</button>
                                 </form>
                             </details>

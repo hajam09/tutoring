@@ -111,6 +111,9 @@
             </nav>
         {% endif %}
     {% else %}
-        <p>No lessons found for this schedule view.</p>
+        <div class="surface-empty" role="status">
+            <h2 class="h5">No lessons in this view</h2>
+            <p class="mb-0">Try another status filter or switch between upcoming and past lessons.</p>
+        </div>
     {% endif %}
 {% endblock %}

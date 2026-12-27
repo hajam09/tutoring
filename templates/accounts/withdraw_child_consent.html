@@ -10,7 +10,7 @@
     </p>
     <form method="post">
         {% csrf_token %}
-        {{ form.as_p }}
+        {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-danger" type="submit">Withdraw consent</button>
     </form>
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load form_ui %}
 
 {% block title %}Questions for {{ profile.user.public_name }} | Tutoring{% endblock %}
 
@@ -28,10 +29,10 @@
                         <label class="form-label" for="{{ field.id_for_label }}">
                             {{ field.label }}
                         </label>
-                        {{ field }}
-                        <div class="form-text">{{ field.help_text }}</div>
+                        {% render_field field %}
+                        {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}_help">{{ field.help_text }}</div>{% endif %}
                         {% for error in field.errors %}
-                            <div class="text-danger">{{ error }}</div>
+                            <div class="invalid-feedback d-block" id="{{ field.auto_id }}_errors" role="alert">{{ error }}</div>
                         {% endfor %}
                     </div>
                 {% endfor %}
@@ -118,9 +119,9 @@
                                                 {{ error }}
                                             </div>
                                         {% endfor %}
-                                        {{ comment_form.body }}
+                                        {% render_field comment_form.body %}
                                         {% for error in comment_form.body.errors %}
-                                            <div class="text-danger">{{ error }}</div>
+                                            <div class="invalid-feedback d-block" id="{{ comment_form.body.auto_id }}_errors" role="alert">{{ error }}</div>
                                         {% endfor %}
                                     {% else %}
                                         <textarea class="form-control"
@@ -154,9 +155,9 @@
                                         Your answer
                                     </label>
                                     {% if answer_error_question_id == question.pk %}
-                                        {{ answer_form.answer }}
+                                        {% render_field answer_form.answer %}
                                         {% for error in answer_form.answer.errors %}
-                                            <div class="text-danger">{{ error }}</div>
+                                            <div class="invalid-feedback d-block" id="{{ answer_form.answer.auto_id }}_errors" role="alert">{{ error }}</div>
                                         {% endfor %}
                                     {% else %}
                                         <textarea class="form-control"

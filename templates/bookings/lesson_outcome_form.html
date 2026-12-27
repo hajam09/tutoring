@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load form_ui %}
 
 {% block title %}{% if is_correction %}Correct{% else %}Record{% endif %} lesson outcome | Tutoring{% endblock %}
 
@@ -8,48 +9,48 @@
         {{ lesson.subject.name }} —
         {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
     </p>
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% for error in form.non_field_errors %}
-            <div class="text-danger">{{ error }}</div>
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
         {% endfor %}
         <div>
             <label class="form-label" for="{{ form.status.id_for_label }}">
                 {{ form.status.label }}
             </label>
-            {{ form.status }}
+            {% render_field form.status %}
             {% for error in form.status.errors %}
-                <div class="text-danger">{{ error }}</div>
+                <div class="invalid-feedback d-block" id="{{ form.status.auto_id }}_errors" role="alert">{{ error }}</div>
             {% endfor %}
         </div>
         <div>
             <label class="form-label" for="{{ form.progress_notes.id_for_label }}">
                 {{ form.progress_notes.label }}
             </label>
-            {{ form.progress_notes }}
+            {% render_field form.progress_notes %}
             {% for error in form.progress_notes.errors %}
-                <div class="text-danger">{{ error }}</div>
+                <div class="invalid-feedback d-block" id="{{ form.progress_notes.auto_id }}_errors" role="alert">{{ error }}</div>
             {% endfor %}
         </div>
         <div>
             <label class="form-label" for="{{ form.homework.id_for_label }}">
                 {{ form.homework.label }}
             </label>
-            {{ form.homework }}
+            {% render_field form.homework %}
             {% if form.homework.help_text %}
-                <div class="form-text">{{ form.homework.help_text }}</div>
+                <div class="form-text" id="{{ form.homework.auto_id }}_help">{{ form.homework.help_text }}</div>
             {% endif %}
             {% for error in form.homework.errors %}
-                <div class="text-danger">{{ error }}</div>
+                <div class="invalid-feedback d-block" id="{{ form.homework.auto_id }}_errors" role="alert">{{ error }}</div>
             {% endfor %}
         </div>
         <div class="form-check">
-            {{ form.confirm }}
+            {% render_field form.confirm %}
             <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
                 I confirm this lesson outcome and any notes.
             </label>
             {% for error in form.confirm.errors %}
-                <div class="text-danger">{{ error }}</div>
+                <div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>
             {% endfor %}
         </div>
         <div class="d-flex gap-2">

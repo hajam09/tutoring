@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -246,11 +247,21 @@ class PersonalDataLogTests(TestCase):
         self.assertNotIn("child@example.com", record.exc_text)
         self.assertIsNone(record.exc_info)
 
-    def test_development_console_email_backend_suppresses_content(self):
+
+class DevelopmentLoggingConfigurationTests(TestCase):
+    def test_runserver_request_logger_has_a_redacting_console_handler(self):
+        server_logger = settings.LOGGING["loggers"]["django.server"]
+        console_handler = settings.LOGGING["handlers"]["console"]
+
+        self.assertIn("console", server_logger["handlers"])
+        self.assertEqual(server_logger["level"], "INFO")
+        self.assertIn("redact_sensitive_data", console_handler["filters"])
+
+    def test_debug_console_email_backend_prints_the_verification_message(self):
         from django.core import mail
 
         with override_settings(
-            EMAIL_BACKEND="accounts.email_backend.RedactedConsoleEmailBackend"
+            EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend"
         ), patch("sys.stdout") as stdout:
             mail.send_mail(
                 "Verify account",
@@ -261,5 +272,6 @@ class PersonalDataLogTests(TestCase):
         output = "".join(
             str(call.args[0]) for call in stdout.write.call_args_list
         )
-        self.assertNotIn("private-token", output)
-        self.assertNotIn("child@example.com", output)
+        self.assertIn("Verify account", output)
+        self.assertIn("private-token", output)
+        self.assertIn("child@example.com", output)

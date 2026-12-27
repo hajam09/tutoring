@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load form_ui %}
 
 {% block title %}{% if decision == "accept" %}Accept{% else %}Decline{% endif %} lesson request | Tutoring{% endblock %}
 
@@ -13,25 +14,25 @@
         Agreed price: £{{ lesson.price_per_hour|floatformat:2 }} per hour
         (£{{ lesson.amount|floatformat:2 }} total).
     </p>
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         <div>
-            {{ form.confirm }}
+            {% render_field form.confirm %}
             <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
                 {{ form.confirm.label }}
             </label>
-            {% for error in form.confirm.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+            {% for error in form.confirm.errors %}<div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>{% endfor %}
         </div>
         {% if decision == "decline" %}
             <div>
                 <label class="form-label" for="{{ form.decline_reason.id_for_label }}">
                     {{ form.decline_reason.label }}
                 </label>
-                {{ form.decline_reason }}
-                {% for error in form.decline_reason.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+                {% render_field form.decline_reason %}
+                {% for error in form.decline_reason.errors %}<div class="invalid-feedback d-block" id="{{ form.decline_reason.auto_id }}_errors" role="alert">{{ error }}</div>{% endfor %}
             </div>
         {% endif %}
-        {% for error in form.non_field_errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+        {% for error in form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endfor %}
         <div class="d-flex gap-2">
             <button class="btn {% if decision == 'accept' %}btn-success{% else %}btn-danger{% endif %}"
                     type="submit">

@@ -109,6 +109,18 @@ class RegistrationForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.order_fields(
+            (
+                "first_name",
+                "last_name",
+                "email",
+                "role",
+                "date_of_birth",
+                "password",
+                "password_confirmation",
+                "accept_legal",
+            )
+        )
         for name, field in self.fields.items():
             if name == "role":
                 css_class = "form-select"
@@ -117,6 +129,9 @@ class RegistrationForm(forms.ModelForm):
             else:
                 css_class = "form-control"
             field.widget.attrs["class"] = css_class
+        self.fields["role"].widget.attrs["aria-controls"] = (
+            "id_date_of_birth_group"
+        )
 
     def clean_email(self):
         email = self.cleaned_data["email"].strip().lower()

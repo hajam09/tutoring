@@ -8,18 +8,9 @@
         Safety, account and cancellation emails are always sent. You can turn
         off other notification emails below.
     </p>
-    <form method="post">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
-        <div class="form-check mb-3">
-            {{ form.email_notifications_enabled }}
-            <label class="form-check-label"
-                   for="{{ form.email_notifications_enabled.id_for_label }}">
-                {{ form.email_notifications_enabled.label }}
-            </label>
-        </div>
-        {% for error in form.email_notifications_enabled.errors %}
-            <p class="text-danger">{{ error }}</p>
-        {% endfor %}
+        {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary" type="submit">Save preferences</button>
     </form>
 {% endblock %}

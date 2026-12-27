@@ -1,16 +1,23 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Register | Tutoring{% endblock %}
 
 {% block content %}
-    <h1 class="mb-4">Create your account</h1>
-    <form method="post" class="col-lg-7">
+    <div class="row justify-content-center">
+      <section class="col-12 col-lg-8" aria-labelledby="register-heading">
+    <h1 id="register-heading">Create your account</h1>
+    <p>Choose your account type and enter your details to get started.</p>
+    <form method="post" class="form-panel">
         {% csrf_token %}
-        {{ form.as_p }}
-        <p>
+        {% include "shared/form_fields.html" with form=form role_dependent_field="date_of_birth" %}
+        <p class="small text-body-secondary">
             Read the <a href="{% url 'accounts:terms' %}">Terms</a> and
             <a href="{% url 'accounts:privacy' %}">Privacy notice</a>.
         </p>
-        <button class="btn btn-primary" type="submit">Register</button>
+        <button class="btn btn-primary" type="submit">Create account</button>
     </form>
+      </section>
+    </div>
+    <script src="{% static 'js/register.js' %}" defer></script>
 {% endblock %}

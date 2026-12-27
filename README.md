@@ -25,9 +25,14 @@
 
 The project uses SQLite by default. Set `DATABASE_URL` to configure another
 database. Run `python manage.py migrate` to create the database tables. With
-`DEBUG=True`, email contents and recipients are suppressed from the development
-server console to prevent verification tokens and personal details entering
-logs. Configure an email backend if you need to deliver development emails.
+`DEBUG=True`, outgoing email is printed by Django's console backend; verification
+and child setup links, recipient addresses and message contents will therefore
+be visible in the local terminal. Do not use debug mode in production.
+
+With `DEBUG=False`, Django uses its SMTP backend. Configure `EMAIL_HOST`,
+`EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (or
+`EMAIL_USE_SSL`), and `DEFAULT_FROM_EMAIL` in the deployment environment for
+your mail provider. Keep credentials out of source control.
 
 ## Local demo data
 

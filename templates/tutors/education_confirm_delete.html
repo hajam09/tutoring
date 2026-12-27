@@ -7,7 +7,7 @@
     <p>Delete {{ education.qualification }} at {{ education.school_name }}?</p>
     <form method="post">
         {% csrf_token %}
-        {{ form.as_p }}
+        {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-danger" type="submit">Confirm delete</button>
         <a class="btn btn-outline-secondary" href="{% url 'tutors:edit_profile' %}">Cancel</a>
     </form>

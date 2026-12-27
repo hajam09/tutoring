@@ -308,6 +308,23 @@ class RegistrationTests(TestCase):
         data.update(overrides)
         return data
 
+    def test_registration_links_role_selection_to_student_birth_date(self):
+        response = self.client.get(reverse("accounts:register"))
+
+        self.assertContains(
+            response,
+            'aria-controls="id_date_of_birth_group"',
+        )
+        self.assertContains(
+            response,
+            'id="id_date_of_birth_group" data-role-dependent="STUDENT"',
+        )
+        self.assertContains(response, "js/register.js")
+        self.assertLess(
+            response.content.index(b'id="id_password_confirmation"'),
+            response.content.index(b'id="id_accept_legal"'),
+        )
+
     def create_unverified_user(self, email="casey@example.com"):
         return User.objects.create_user(
             email=email,
@@ -525,13 +542,54 @@ class RegistrationTests(TestCase):
                 follow=True,
             )
         self.assertEqual(len(mail.outbox), 1)
-
         with patch("accounts.views.timezone.now", return_value=now):
             self.client.post(
                 reverse("accounts:resend_verification"),
                 {"email": user.email},
                 follow=True,
             )
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_resend_prints_email_in_debug_console_when_eligible(self):
+        user = self.create_unverified_user()
+        user.email_verification_sent_at = timezone.now()
+        user.save(update_fields=["email_verification_sent_at"])
+
+        with (
+            override_settings(
+                DEBUG=True,
+                EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend",
+            ),
+            patch("sys.stdout") as stdout,
+        ):
+            response = self.client.post(
+                reverse("accounts:resend_verification"),
+                {"email": user.email},
+                follow=True,
+            )
+
+        output = "".join(
+            str(call.args[0]) for call in stdout.write.call_args_list
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Verify your tutoring account", output)
+        self.assertIn(user.email, output)
+        self.assertIn("/accounts/verify/", output)
+
+    def test_debug_resend_bypasses_cooldown(self):
+        user = self.create_unverified_user()
+        user.email_verification_sent_at = timezone.now()
+        user.save(update_fields=["email_verification_sent_at"])
+
+        with override_settings(DEBUG=True):
+            response = self.client.post(
+                reverse("accounts:resend_verification"),
+                {"email": user.email},
+                follow=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "No verification email was sent.")
         self.assertEqual(len(mail.outbox), 1)
 
 

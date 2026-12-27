@@ -3,13 +3,16 @@
 {% block title %}Notifications | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Notifications</h1>
-    <p>Unread: {{ unread_count }}</p>
-    <p>
-        <a href="{% url 'notifications:preferences' %}">
-            Email preferences
-        </a>
-    </p>
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-3 mb-4">
+        <div>
+            <h1>Notifications</h1>
+            <p class="mb-0">Review updates about your account and tutoring activity.</p>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+            <span class="badge text-bg-secondary">Unread: {{ unread_count }}</span>
+            <a href="{% url 'notifications:preferences' %}">Email preferences</a>
+        </div>
+    </div>
 
     {% if page_obj.object_list %}
         <div class="list-group">
@@ -67,6 +70,9 @@
             </nav>
         {% endif %}
     {% else %}
-        <p>No notifications yet.</p>
+        <div class="surface-empty" role="status">
+            <h2 class="h5">You’re up to date</h2>
+            <p class="mb-0">New notifications will appear here.</p>
+        </div>
     {% endif %}
 {% endblock %}

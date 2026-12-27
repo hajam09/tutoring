@@ -1,34 +1,17 @@
 {% extends "base.html" %}
+{% load form_ui %}
 
 {% block title %}Contact us | Tutoring{% endblock %}
 
 {% block content %}
     <h1>Contact us</h1>
-    <div class="alert alert-warning" role="alert">
+    <div class="alert alert-warning" role="status">
         This form is not for emergencies or safeguarding reports. If a child is
         in immediate danger, call 999.
     </div>
-    {% for error in form.non_field_errors %}
-        <div class="alert alert-danger" role="alert">{{ error }}</div>
-    {% endfor %}
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-8">
         {% csrf_token %}
-        <div class="d-none" aria-hidden="true">
-            {{ form.website }}
-        </div>
-        {% for field in form.visible_fields %}
-            {% if field.name != "website" %}
-                <div>
-                    <label class="form-label" for="{{ field.id_for_label }}">
-                        {{ field.label }}
-                    </label>
-                    {{ field }}
-                    {% for error in field.errors %}
-                        <div class="text-danger">{{ error }}</div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endfor %}
+        {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary align-self-start" type="submit">
             Send enquiry
         </button>

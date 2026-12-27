@@ -3,11 +3,16 @@
 {% block title %}Find a tutor | Tutoring{% endblock %}
 
 {% block content %}
-    <section class="py-5 text-center">
-        <h1 class="display-5 fw-semibold">Find the right tutor for you</h1>
-        <p class="lead mt-3">A better way to find and book tutoring in the UK.</p>
-        <a class="btn btn-primary btn-lg mt-3" href="{% url 'tutors:search' %}">
-            Search tutors
-        </a>
+    <section class="home-intro py-4 py-lg-5" aria-labelledby="home-heading">
+        <div class="row align-items-center g-4">
+            <div class="col-12 col-lg-8">
+                <p class="eyebrow mb-2">Tutoring, made straightforward</p>
+                <h1 id="home-heading">Find the right tutor for your next step.</h1>
+                <p class="home-intro-copy mt-3 mb-4">
+                    Explore tutor profiles, compare subjects and lesson options, then send a request when you’re ready.
+                </p>
+                <a class="btn btn-primary" href="{% url 'tutors:search' %}">Find a tutor</a>
+            </div>
+        </div>
     </section>
 {% endblock %}

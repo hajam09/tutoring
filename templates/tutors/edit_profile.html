@@ -9,7 +9,7 @@
         <div class="col-lg-7">
             <form method="post" enctype="multipart/form-data" class="vstack gap-3">
                 {% csrf_token %}
-                {{ form.as_p }}
+                {% include "shared/form_fields.html" with form=form %}
                 <button class="btn btn-primary align-self-start" type="submit">
                     Save profile
                 </button>

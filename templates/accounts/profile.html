@@ -4,8 +4,9 @@
 {% block title %}My profile | Tutoring{% endblock %}
 
 {% block content %}
-    <h1 class="mb-4">My profile</h1>
-    <section class="mb-4" aria-label="Profile details">
+    <h1>My profile</h1>
+    <p>Update your account details and manage your personal data.</p>
+    <section class="surface-panel mb-4" aria-label="Profile details">
         {% if user.picture %}
             <img class="rounded-circle mb-3"
                  src="{% url 'accounts:profile_picture' user.pk %}" alt="Profile picture"

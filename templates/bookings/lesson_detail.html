@@ -48,7 +48,17 @@
         <dt>Total price</dt>
         <dd>£{{ lesson.amount|floatformat:2 }}</dd>
         <dt>Status</dt>
-        <dd>{{ lesson.get_status_display }}</dd>
+        <dd>
+            {% if lesson.status == "CONFIRMED" or lesson.status == "COMPLETED" %}
+                <span class="badge text-bg-success">{{ lesson.get_status_display }}</span>
+            {% elif lesson.status == "DECLINED" or lesson.status == "NO_SHOW" %}
+                <span class="badge text-bg-danger">{{ lesson.get_status_display }}</span>
+            {% elif lesson.status == "REQUESTED" %}
+                <span class="badge text-bg-warning">{{ lesson.get_status_display }}</span>
+            {% else %}
+                <span class="badge text-bg-secondary">{{ lesson.get_status_display }}</span>
+            {% endif %}
+        </dd>
         {% if lesson.responded_at %}
             <dt>Responded</dt>
             <dd>{{ lesson.responded_at|date:"j F Y, H:i" }}</dd>

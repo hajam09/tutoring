@@ -4,6 +4,7 @@
 
 {% block content %}
     <h1>Lesson requests</h1>
+    <p>Review the time, subject and price before accepting or declining.</p>
     {% if lessons %}
         <div class="list-group">
             {% for lesson in lessons %}
@@ -44,6 +45,9 @@
             {% endfor %}
         </div>
     {% else %}
-        <p>You have no lesson requests.</p>
+        <div class="surface-empty" role="status">
+            <h2 class="h5">You’re all caught up</h2>
+            <p class="mb-0">New lesson requests will appear here.</p>
+        </div>
     {% endif %}
 {% endblock %}
