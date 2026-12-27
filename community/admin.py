@@ -7,6 +7,7 @@ from .models import (
     ContactEnquiry,
     ModerationAuditEntry,
     Report,
+    Review,
     TutorQuestion,
 )
 
@@ -102,14 +103,65 @@ class TutorQuestionAdmin(admin.ModelAdmin):
         return False
 
 
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "tutor", "reviewer", "rating", "hidden")
+    list_filter = ("hidden", "rating", "created_at")
+    search_fields = ("text", "reviewer__email", "tutor__user__email")
+    ordering = ("-created_at", "-pk")
+    readonly_fields = (
+        "tutor",
+        "reviewer",
+        "rating",
+        "text",
+        "edited_at",
+        "created_at",
+        "updated_at",
+    )
+    fields = readonly_fields + ("hidden",)
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(CommunityComment)
 class CommunityCommentAdmin(admin.ModelAdmin):
-    list_display = ("created_at", "question", "author", "parent", "hidden", "deleted")
+    list_display = (
+        "created_at",
+        "question",
+        "review",
+        "author",
+        "parent",
+        "hidden",
+        "deleted",
+    )
     list_filter = ("hidden", "deleted", "created_at")
-    search_fields = ("body", "author__email", "question__question")
+    search_fields = (
+        "body",
+        "author__email",
+        "question__question",
+        "review__text",
+    )
     ordering = ("-created_at", "-pk")
     readonly_fields = (
         "question",
+        "review",
         "author",
         "parent",
         "body",

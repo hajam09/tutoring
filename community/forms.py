@@ -87,6 +87,35 @@ class TutorAnswerForm(forms.Form):
         return answer
 
 
+class ReviewForm(forms.Form):
+    rating = forms.TypedChoiceField(
+        choices=tuple(
+            (rating, f"{rating} star{'s' if rating != 1 else ''}")
+            for rating in range(1, 6)
+        ),
+        coerce=int,
+    )
+    text = forms.CharField(
+        max_length=2000,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+        help_text="Do not include personal information, email addresses, phone numbers or links.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["rating"].widget.attrs["class"] = "form-select"
+        self.fields["text"].widget.attrs["class"] = "form-control"
+
+    def clean_text(self):
+        text = self.cleaned_data["text"]
+        try:
+            validate_public_tutor_text(text)
+        except ValidationError as error:
+            raise forms.ValidationError(error.messages) from error
+        return text
+
+
 class CommentForm(forms.Form):
     body = forms.CharField(
         max_length=2000,

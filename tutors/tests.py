@@ -18,6 +18,8 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
+from community.models import Review
+
 from .forms import (
     AvailabilityGridForm,
     EducationForm,
@@ -1659,6 +1661,22 @@ class TutorSearchTests(TestCase):
     def search(self, **params):
         return self.client.get(reverse("tutors:search"), params)
 
+    def add_review(self, profile, rating, *, suspended=False, hidden=False):
+        reviewer = User.objects.create_user(
+            email=f"reviewer-{profile.pk}-{rating}-{Review.objects.count()}@search.example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+            is_suspended=suspended,
+        )
+        return Review.objects.create(
+            tutor=profile,
+            reviewer=reviewer,
+            rating=rating,
+            text="A review.",
+            hidden=hidden,
+        )
+
     def profile_ids(self, response):
         return {profile.pk for profile in response.context["page_obj"].object_list}
 
@@ -1940,11 +1958,12 @@ class TutorSearchTests(TestCase):
         self.assertEqual(set(first_page_ids + second_page_ids), {p.pk for p in profiles})
 
     def test_result_query_count_is_flat_as_tutors_are_added(self):
-        self.create_tutor(
+        first = self.create_tutor(
             "One Result",
             [(self.math, TeachingLevel.GCSE, "20.00")],
             online=True,
         )
+        self.add_review(first, 4)
         with CaptureQueriesContext(connection) as one_queries:
             one_response = self.search(subject=self.math.pk)
         self.assertEqual(one_response.status_code, 200)
@@ -1956,6 +1975,8 @@ class TutorSearchTests(TestCase):
                 online=True,
             )
             self.add_badge(profile)
+            self.add_review(profile, 4)
+            self.add_review(profile, 5)
         with CaptureQueriesContext(connection) as many_queries:
             many_response = self.search(subject=self.math.pk)
         self.assertEqual(many_response.status_code, 200)
@@ -2054,6 +2075,105 @@ class TutorSearchTests(TestCase):
         self.assertEqual(
             [profile.pk for profile in second.context["page_obj"].object_list],
             [profile.pk for profile in ordered_expected[12:]],
+        )
+
+    def test_rating_filter_highest_rated_sort_and_review_visibility(self):
+        top_with_more_reviews = self.create_tutor(
+            "Top Tutor",
+            [(self.math, TeachingLevel.GCSE, "25.00")],
+            online=True,
+        )
+        top_with_fewer_reviews = self.create_tutor(
+            "Also Top",
+            [(self.math, TeachingLevel.GCSE, "20.00")],
+            online=True,
+        )
+        lower_rated = self.create_tutor(
+            "Lower Rated",
+            [(self.math, TeachingLevel.GCSE, "30.00")],
+            online=True,
+        )
+        unreviewed = self.create_tutor(
+            "Unreviewed",
+            [(self.math, TeachingLevel.GCSE, "15.00")],
+            online=True,
+        )
+        self.add_review(top_with_more_reviews, 5)
+        self.add_review(top_with_more_reviews, 5)
+        self.add_review(top_with_fewer_reviews, 5)
+        self.add_review(lower_rated, 4)
+        self.add_review(lower_rated, 5, hidden=True)
+        self.add_review(lower_rated, 1, suspended=True)
+
+        response = self.search(
+            sort="rating_high",
+            subject=self.math.pk,
+        )
+        profiles = response.context["page_obj"].object_list
+        self.assertEqual(
+            [profile.pk for profile in profiles],
+            [
+                top_with_more_reviews.pk,
+                top_with_fewer_reviews.pk,
+                lower_rated.pk,
+                unreviewed.pk,
+            ],
+        )
+        lower = next(profile for profile in profiles if profile.pk == lower_rated.pk)
+        self.assertEqual(lower.average_rating, Decimal("4"))
+        self.assertEqual(lower.review_count, 1)
+        self.assertContains(response, "4.0 out of 5")
+        self.assertContains(response, "No reviews yet")
+
+        filtered = self.search(
+            sort="rating_high",
+            subject=self.math.pk,
+            minimum_rating="4.5",
+        )
+        self.assertEqual(
+            [profile.pk for profile in filtered.context["page_obj"].object_list],
+            [top_with_more_reviews.pk, top_with_fewer_reviews.pk],
+        )
+        invalid_rating = self.search(minimum_rating="5.1")
+        self.assertIn("minimum_rating", invalid_rating.context["form"].errors)
+        self.assertEqual(
+            self.search(sort="unknown").context["form"].cleaned_data["sort"],
+            "newest",
+        )
+
+    def test_highest_rating_ties_are_stable_across_pages(self):
+        profiles = [
+            self.create_tutor(
+                f"Rating Tie {index:02}",
+                [(self.math, TeachingLevel.GCSE, "20.00")],
+                online=True,
+            )
+            for index in range(13)
+        ]
+        for profile in profiles:
+            self.add_review(profile, 4)
+        TutorProfile.objects.filter(
+            pk__in=[profile.pk for profile in profiles],
+        ).update(created_at=timezone.now() - timedelta(days=1))
+        expected = sorted(
+            (profile.pk for profile in profiles),
+            reverse=True,
+        )
+
+        first = self.search(sort="rating_high", minimum_rating="4.0")
+        self.assertEqual(first.context["page_obj"].paginator.count, 13)
+        self.assertEqual(
+            [profile.pk for profile in first.context["page_obj"].object_list],
+            expected[:12],
+        )
+        second = self.search(
+            sort="rating_high",
+            minimum_rating="4.0",
+            page="2",
+        )
+        self.assertEqual(
+            [profile.pk for profile in second.context["page_obj"].object_list],
+            expected[12:],
         )
 
 

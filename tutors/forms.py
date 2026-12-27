@@ -270,9 +270,10 @@ class TutorSearchForm(forms.Form):
         required=False,
         widget=forms.Select(
             choices=(
-            ("newest", "Newest"),
-            ("price_low", "Price: low to high"),
-            ("price_high", "Price: high to low"),
+                ("newest", "Newest"),
+                ("price_low", "Price: low to high"),
+                ("price_high", "Price: high to low"),
+                ("rating_high", "Highest rated"),
             )
         ),
     )
@@ -300,6 +301,15 @@ class TutorSearchForm(forms.Form):
         max_digits=5,
         decimal_places=2,
         label="Maximum price per hour",
+    )
+    minimum_rating = forms.DecimalField(
+        required=False,
+        min_value=Decimal("1.0"),
+        max_value=Decimal("5.0"),
+        max_digits=2,
+        decimal_places=1,
+        label="Minimum rating",
+        widget=forms.NumberInput(attrs={"step": "0.1"}),
     )
     day = forms.TypedChoiceField(
         required=False,
@@ -354,6 +364,7 @@ class TutorSearchForm(forms.Form):
             "newest",
             "price_low",
             "price_high",
+            "rating_high",
         }:
             return "newest"
         return sort

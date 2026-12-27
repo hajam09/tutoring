@@ -41,10 +41,14 @@
     {% if can_comment and not is_reply and not comment.hidden and not comment.deleted %}
         <details class="mt-2">
             <summary>Reply</summary>
-            <form method="post" class="mt-2">
+            <form method="post"
+                  {% if review_id %}action="{% url 'community:add_review_comment' review_id %}"{% endif %}
+                  class="mt-2">
                 {% csrf_token %}
-                <input type="hidden" name="action" value="comment">
-                <input type="hidden" name="question_id" value="{{ question_id }}">
+                {% if question_id %}
+                    <input type="hidden" name="action" value="comment">
+                    <input type="hidden" name="question_id" value="{{ question_id }}">
+                {% endif %}
                 <input type="hidden" name="parent_id" value="{{ comment.pk }}">
                 {% if comment_error_parent_id == comment.pk and comment_error_question_id == question_id %}
                     {% for error in comment_form.non_field_errors %}

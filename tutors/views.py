@@ -6,7 +6,16 @@ from django.contrib.auth.decorators import login_required, login_not_required
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Prefetch, Subquery, Value
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Value,
+)
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -14,7 +23,10 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.models import User
-from accounts.permissions import role_required
+from accounts.permissions import can_interact, role_required
+from community.forms import CommentForm, ReviewForm
+from community.models import CommunityComment, Reaction, Review
+from community.services import annotate_public_review_stats, may_review_tutor
 
 from .forms import (
     AvailabilityGridForm,
@@ -143,6 +155,7 @@ def search_tutors(request):
                 )[:1],
             ),
         ).filter(Exists(matching_offers))
+        profiles = annotate_public_review_stats(profiles)
 
         if filters["day"] is not None or filters["period"]:
             matching_slots = AvailabilitySlot.objects.filter(
@@ -164,6 +177,10 @@ def search_tutors(request):
             profiles = profiles.filter(
                 teaches_in_person=True,
                 town__icontains=filters["town"],
+            )
+        if filters["minimum_rating"] is not None:
+            profiles = profiles.filter(
+                average_rating__gte=filters["minimum_rating"],
             )
 
         for badge_type in filters["badges"]:
@@ -190,6 +207,13 @@ def search_tutors(request):
             profiles = profiles.order_by("matching_price", "-created_at", "-pk")
         elif sort == "price_high":
             profiles = profiles.order_by("-matching_price", "-created_at", "-pk")
+        elif sort == "rating_high":
+            profiles = profiles.order_by(
+                F("average_rating").desc(nulls_last=True),
+                "-review_count",
+                "-created_at",
+                "-pk",
+            )
         else:
             profiles = profiles.order_by("-created_at", "-pk")
         page_obj = Paginator(profiles, 12).get_page(request.GET.get("page"))
@@ -778,6 +802,7 @@ def public_profile(request, public_id):
             queryset=AvailabilitySlot.objects.order_by("day", "period"),
         ),
     )
+    profiles = annotate_public_review_stats(profiles)
     if request.user.is_authenticated:
         favourite_rows = Favourite.objects.filter(
             user=request.user,
@@ -790,6 +815,118 @@ def public_profile(request, public_id):
     subject_offers = list(profile.subject_offers.all())
     availability_slots = list(profile.availability_slots.all())
     subject_offer_context = _subject_offer_display(subject_offers)
+    public_reviews = Q(
+        hidden=False,
+        reviewer__is_active=True,
+        reviewer__is_suspended=False,
+    )
+    reviews = Review.objects.filter(tutor=profile).filter(public_reviews)
+    own_review = None
+    can_review = False
+    review_form = None
+    if request.user.is_authenticated:
+        own_review = Review.objects.filter(
+            tutor=profile,
+            reviewer=request.user,
+        ).first()
+        reviews = Review.objects.filter(tutor=profile).filter(
+            public_reviews | Q(reviewer=request.user),
+        )
+        can_review = may_review_tutor(request.user, profile)
+        if can_review:
+            if own_review is None:
+                review_form = ReviewForm()
+            else:
+                review_form = ReviewForm(
+                    initial={
+                        "rating": own_review.rating,
+                        "text": own_review.text,
+                    },
+                )
+    viewer_reactions = (
+        Reaction.objects.filter(user_id=request.user.pk)
+        if request.user.is_authenticated
+        else Reaction.objects.none()
+    )
+    comment_visibility = Q(hidden=False)
+    if request.user.is_authenticated:
+        if request.user.is_active and request.user.is_staff:
+            comment_visibility = Q()
+        else:
+            comment_visibility |= (
+                Q(author=request.user)
+                | Q(review__reviewer=request.user)
+                | Q(review__tutor__user=request.user)
+            )
+    visible_review_comments = (
+        CommunityComment.objects.filter(
+            comment_visibility,
+            review__isnull=False,
+        )
+        .select_related(
+            "author",
+            "author__student_profile",
+            "parent",
+            "parent__author",
+            "parent__author__student_profile",
+            "review__reviewer",
+            "review__tutor__user",
+        )
+        .annotate(
+            like_count=Count(
+                "reactions",
+                filter=Q(reactions__reaction=Reaction.Kind.LIKE),
+            ),
+            dislike_count=Count(
+                "reactions",
+                filter=Q(reactions__reaction=Reaction.Kind.DISLIKE),
+            ),
+        )
+        .prefetch_related(
+            Prefetch(
+                "reactions",
+                queryset=viewer_reactions,
+                to_attr="viewer_reactions",
+            )
+        )
+    )
+    reviews = reviews.select_related(
+        "reviewer",
+        "reviewer__student_profile",
+    ).annotate(
+        like_count=Count(
+            "reactions",
+            filter=Q(reactions__reaction=Reaction.Kind.LIKE),
+        ),
+        dislike_count=Count(
+            "reactions",
+            filter=Q(reactions__reaction=Reaction.Kind.DISLIKE),
+        ),
+    ).order_by("-created_at", "-pk").prefetch_related(
+        Prefetch(
+            "reactions",
+            queryset=viewer_reactions,
+            to_attr="viewer_reactions",
+        ),
+        Prefetch(
+            "comments",
+            queryset=visible_review_comments,
+            to_attr="visible_comments",
+        ),
+    )
+    review_page = Paginator(reviews, 10).get_page(
+        request.GET.get("reviews_page"),
+    )
+    for review in review_page.object_list:
+        review.viewer_reaction = next(iter(review.viewer_reactions), None)
+        for comment in review.visible_comments:
+            comment.viewer_reaction = next(iter(comment.viewer_reactions), None)
+    can_comment = (
+        request.user.is_authenticated
+        and request.user.is_active
+        and not request.user.is_suspended
+        and can_interact(request.user)
+    )
     return render(
         request,
         "tutors/public_profile.html",
@@ -799,5 +936,12 @@ def public_profile(request, public_id):
             **subject_offer_context,
             "availability_grid": _availability_grid(availability_slots),
             "availability_is_set": bool(availability_slots),
+            "reviews": review_page,
+            "own_review": own_review,
+            "review_form": review_form,
+            "can_review": can_review,
+            "comment_form": CommentForm(),
+            "can_comment": can_comment,
+            "can_react": can_comment,
         },
     )

@@ -12,6 +12,11 @@ urlpatterns = [
         name="tutor_questions",
     ),
     path(
+        "tutors/<uuid:public_id>/reviews/",
+        views.submit_review_view,
+        name="submit_review",
+    ),
+    path(
         "report/tutor/<uuid:public_id>/",
         views.report_tutor,
         name="report_tutor",
@@ -22,6 +27,11 @@ urlpatterns = [
         name="report_question",
     ),
     path(
+        "report/review/<int:review_id>/",
+        views.report_review,
+        name="report_review",
+    ),
+    path(
         "report/comment/<int:comment_id>/",
         views.report_comment,
         name="report_comment",
@@ -30,6 +40,21 @@ urlpatterns = [
         "comments/<int:comment_id>/delete/",
         views.delete_comment_view,
         name="delete_comment",
+    ),
+    path(
+        "reviews/<int:review_id>/edit/",
+        views.edit_review_view,
+        name="edit_review",
+    ),
+    path(
+        "reviews/<int:review_id>/delete/",
+        views.delete_review_view,
+        name="delete_review",
+    ),
+    path(
+        "reviews/<int:review_id>/comments/",
+        views.add_review_comment_view,
+        name="add_review_comment",
     ),
     path(
         "reactions/<str:target_type>/<int:target_id>/",

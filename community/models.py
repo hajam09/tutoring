@@ -168,6 +168,53 @@ class TutorQuestion(BaseModel):
         return f"Question #{self.pk} for tutor {self.tutor_id}"
 
 
+class Review(BaseModel):
+    reactions = GenericRelation(
+        "community.Reaction",
+        content_type_field="target_content_type",
+        object_id_field="target_object_id",
+        related_query_name="review",
+    )
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="reviews",
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tutor_reviews",
+    )
+    rating = models.PositiveSmallIntegerField()
+    text = models.TextField(max_length=2000)
+    hidden = models.BooleanField(default=False)
+    edited_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tutor", "reviewer"),
+                name="unique_tutor_reviewer_review",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rating__gte=1, rating__lte=5),
+                name="review_rating_between_1_and_5",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("tutor", "hidden", "created_at"),
+                name="review_public_list",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Review #{self.pk} for tutor {self.tutor_id}"
+
+
 class CommunityComment(BaseModel):
     reactions = GenericRelation(
         "community.Reaction",
@@ -179,6 +226,15 @@ class CommunityComment(BaseModel):
         TutorQuestion,
         on_delete=models.CASCADE,
         related_name="comments",
+        null=True,
+        blank=True,
+    )
+    review = models.ForeignKey(
+        Review,
+        on_delete=models.CASCADE,
+        related_name="comments",
+        null=True,
+        blank=True,
     )
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -205,17 +261,46 @@ class CommunityComment(BaseModel):
                 fields=("question", "parent", "created_at"),
                 name="community_comment_thread",
             ),
+            models.Index(
+                fields=("review", "parent", "created_at"),
+                name="community_review_thread",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(question__isnull=False, review__isnull=True)
+                    | models.Q(question__isnull=True, review__isnull=False)
+                ),
+                name="comment_has_one_target",
+            ),
         ]
 
     def clean(self):
         super().clean()
+        if (self.question_id is None) == (self.review_id is None):
+            raise ValidationError("A comment must target exactly one content item.")
         if self.parent_id and self.parent.parent_id:
             raise ValidationError("Replies cannot have replies.")
-        if self.parent_id and self.parent.question_id != self.question_id:
-            raise ValidationError("A reply must belong to its parent's question.")
+        if self.parent_id and (
+            self.parent.question_id != self.question_id
+            or self.parent.review_id != self.review_id
+        ):
+            raise ValidationError("A reply must belong to its parent's content item.")
+
+    @property
+    def tutor_profile(self):
+        if self.question_id:
+            return self.question.tutor
+        return self.review.tutor
 
     def __str__(self):
-        return f"Comment #{self.pk} on question {self.question_id}"
+        target = (
+            f"question {self.question_id}"
+            if self.question_id
+            else f"review {self.review_id}"
+        )
+        return f"Comment #{self.pk} on {target}"
 
 
 class Reaction(models.Model):

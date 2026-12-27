@@ -88,6 +88,14 @@
                                     <p class="fw-semibold">
                                         From £{{ tutor.matching_price|floatformat:2 }} per hour
                                     </p>
+                                    {% if tutor.review_count %}
+                                        <p>
+                                            {{ tutor.average_rating|floatformat:1 }} out of 5
+                                            ({{ tutor.review_count }} review{{ tutor.review_count|pluralize }})
+                                        </p>
+                                    {% else %}
+                                        <p>No reviews yet</p>
+                                    {% endif %}
                                     {% if tutor.public_badges %}
                                         <h3 class="h6">Badges</h3>
                                         <ul>

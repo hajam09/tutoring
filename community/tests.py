@@ -28,6 +28,7 @@ from .models import (
     ModerationAuditEntry,
     Reaction,
     Report,
+    Review,
     SubmissionRateLimit,
     TutorQuestion,
 )
@@ -36,13 +37,18 @@ from .services import (
     QUESTION_LIMIT_PER_HOUR,
     ModerationActionError,
     ReportSubmissionError,
+    ReviewActionError,
     TutorQuestionError,
     answer_tutor_question,
     consume_submission_rate_limit,
     create_comment,
+    create_review,
     create_tutor_question,
     delete_comment,
+    delete_review,
+    edit_review,
     hide_tutor_profile,
+    may_review_tutor,
     restore_account,
     staff_report_queryset,
     submit_report,
@@ -862,6 +868,476 @@ class CommunityContentTests(CommunityFixtureMixin, TestCase):
             self.client.get(page_url)
 
         self.assertEqual(len(one_item), len(many_items))
+
+
+class TutorReviewTests(CommunityFixtureMixin, TestCase):
+    def create_adult(self, email):
+        user = User.objects.create_user(
+            email=email,
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name="Review",
+            last_name="Writer",
+            email_verified_at=timezone.now(),
+        )
+        user.student_profile.date_of_birth = (
+            timezone.localdate() - timedelta(days=24 * 365)
+        )
+        user.student_profile.save(update_fields=("date_of_birth",))
+        return user
+
+    def completed_lesson(self, student):
+        return self.create_lesson(
+            student=student,
+            status=Lesson.Status.COMPLETED,
+            days_ahead=-3,
+        )
+
+    def review_url(self):
+        return reverse("community:submit_review", args=(self.tutor.public_id,))
+
+    def create_answered_question(self, asker=None):
+        asker = asker or self.create_adult(
+            "community.review.question.asker@example.com",
+        )
+        question = create_tutor_question(
+            tutor_id=self.tutor.pk,
+            asker=asker,
+            subject=self.subject,
+            question="How do you teach fractions?",
+        )
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="We use practical examples.",
+        )
+        return question
+
+    def test_completed_student_can_review_once_then_edit_and_delete(self):
+        student = self.create_adult("community.review.student@example.com")
+        self.completed_lesson(student)
+        self.client.force_login(student)
+
+        response = self.client.post(
+            self.review_url(),
+            {"rating": "5", "text": "Clear and patient explanations."},
+        )
+        self.assertEqual(response.status_code, 302)
+        review = Review.objects.get(tutor=self.tutor, reviewer=student)
+        self.assertEqual(review.rating, 5)
+
+        self.client.post(
+            self.review_url(),
+            {"rating": "4", "text": "A duplicate review."},
+        )
+        self.assertEqual(Review.objects.filter(reviewer=student).count(), 1)
+        self.assertEqual(review.rating, 5)
+
+        response = self.client.post(
+            reverse("community:edit_review", args=(review.pk,)),
+            {"rating": "4", "text": "Updated after another lesson."},
+        )
+        self.assertEqual(response.status_code, 302)
+        review.refresh_from_db()
+        self.assertEqual(review.rating, 4)
+        self.assertIsNotNone(review.edited_at)
+        self.assertEqual(review.text, "Updated after another lesson.")
+        self.assertContains(
+            self.client.get(
+                reverse("tutors:public_profile", args=(self.tutor.public_id,)),
+            ),
+            "4.0 out of 5",
+        )
+
+        response = self.client.post(
+            reverse("community:delete_review", args=(review.pk,)),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Review.objects.filter(pk=review.pk).exists())
+        self.assertContains(
+            self.client.get(
+                reverse("tutors:public_profile", args=(self.tutor.public_id,)),
+            ),
+            "No reviews yet",
+        )
+
+    def test_parent_needs_current_access_to_a_child_with_a_completed_lesson(self):
+        child = self.reporter
+        child.email_verified_at = timezone.now()
+        child.save(update_fields=("email_verified_at",))
+        parent = User.objects.create_user(
+            email="community.review.parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        link = ParentLink.objects.create(
+            student=child,
+            parent=parent,
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+        )
+        self.completed_lesson(child)
+        self.assertTrue(may_review_tutor(parent, self.tutor))
+        review = create_review(
+            tutor_id=self.tutor.pk,
+            reviewer=parent,
+            rating=4,
+            text="Good progress.",
+        )
+
+        link.status = ParentLink.Status.ENDED
+        link.ended_at = timezone.now()
+        link.save()
+        self.assertFalse(may_review_tutor(parent, self.tutor))
+        with self.assertRaises(ReviewActionError):
+            edit_review(
+                review_id=review.pk,
+                reviewer=parent,
+                rating=5,
+                text="Still good.",
+            )
+
+    def test_unlinked_minor_and_tutor_themselves_cannot_review(self):
+        self.reporter.email_verified_at = timezone.now()
+        self.reporter.save(update_fields=("email_verified_at",))
+        self.completed_lesson(self.reporter)
+        self.assertFalse(may_review_tutor(self.reporter, self.tutor))
+
+        self.client.force_login(self.reporter)
+        response = self.client.post(
+            self.review_url(),
+            {"rating": "5", "text": "A review."},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Review.objects.exists())
+
+        self.completed_lesson(self.tutor_user)
+        self.assertFalse(may_review_tutor(self.tutor_user, self.tutor))
+
+    def test_rating_and_contact_details_are_rejected_and_rating_is_constrained(self):
+        student = self.create_adult("community.review.invalid@example.com")
+        self.completed_lesson(student)
+        with self.assertRaises(ReviewActionError):
+            create_review(
+                tutor_id=self.tutor.pk,
+                reviewer=student,
+                rating=6,
+                text="Too many stars.",
+            )
+        with self.assertRaises(ReviewActionError):
+            create_review(
+                tutor_id=self.tutor.pk,
+                reviewer=student,
+                rating=4,
+                text="Email me at writer@example.com",
+            )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Review.objects.create(
+                    tutor=self.tutor,
+                    reviewer=student,
+                    rating=6,
+                    text="Invalid rating.",
+                )
+
+    def test_public_profile_uses_public_name_and_reports_can_hide_reviews(self):
+        reviewer = self.reporter
+        reviewer.email_verified_at = timezone.now()
+        reviewer.save(update_fields=("email_verified_at",))
+        parent = User.objects.create_user(
+            email="community.review.child-parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        ParentLink.objects.create(
+            student=reviewer,
+            parent=parent,
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+        )
+        self.completed_lesson(reviewer)
+        review = create_review(
+            tutor_id=self.tutor.pk,
+            reviewer=reviewer,
+            rating=5,
+            text="The lessons were useful.",
+        )
+        public_url = reverse("tutors:public_profile", args=(self.tutor.public_id,))
+        response = self.client.get(public_url)
+        self.assertContains(response, "Minor")
+        self.assertContains(response, "The lessons were useful.")
+        self.assertContains(response, "5.0 out of 5")
+        self.assertNotContains(response, "Reporter")
+        self.assertNotContains(response, reviewer.email)
+        self.assertNotContains(
+            response,
+            reverse("accounts:profile_picture", args=(reviewer.pk,)),
+        )
+
+        reporter = self.create_adult("community.review.reporter@example.com")
+        self.client.force_login(reporter)
+        response = self.client.post(
+            reverse("community:report_review", args=(review.pk,)),
+            {
+                "category": Report.Category.OTHER,
+                "details": "Please review this content.",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Report.objects.get().target, review)
+
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            reverse("admin:community_review_change", args=(review.pk,)),
+            {
+                "tutor": review.tutor_id,
+                "reviewer": review.reviewer_id,
+                "rating": review.rating,
+                "text": review.text,
+                "edited_at": "",
+                "created_at": review.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "updated_at": review.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "hidden": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        review.refresh_from_db()
+        self.assertTrue(review.hidden)
+        self.client.logout()
+        response = self.client.get(public_url)
+        self.assertNotContains(response, "The lessons were useful.")
+        self.assertContains(response, "No reviews yet")
+
+    def test_reviews_share_comment_threads_and_reactions_without_changing_qa_comments(self):
+        reviewer = self.create_adult("community.review.thread.reviewer@example.com")
+        self.completed_lesson(reviewer)
+        review = create_review(
+            tutor_id=self.tutor.pk,
+            reviewer=reviewer,
+            rating=5,
+            text="Very helpful.",
+        )
+        author = self.create_adult("community.review.thread.author@example.com")
+        root = create_comment(
+            review_id=review.pk,
+            author=author,
+            body="I found this useful too.",
+        )
+        reply = create_comment(
+            review_id=review.pk,
+            author=reviewer,
+            parent_id=root.pk,
+            body="Thanks for sharing.",
+        )
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                review_id=review.pk,
+                author=author,
+                parent_id=reply.pk,
+                body="Replies cannot have replies.",
+            )
+
+        second_reviewer = self.create_adult(
+            "community.review.thread.second@example.com",
+        )
+        self.completed_lesson(second_reviewer)
+        other_review = create_review(
+            tutor_id=self.tutor.pk,
+            reviewer=second_reviewer,
+            rating=4,
+            text="Also helpful.",
+        )
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                review_id=other_review.pk,
+                author=author,
+                parent_id=root.pk,
+                body="Wrong review thread.",
+            )
+
+        question = self.create_answered_question()
+        question_comment = create_comment(
+            question_id=question.pk,
+            author=author,
+            body="The answer helped too.",
+        )
+        self.assertEqual(question_comment.question_id, question.pk)
+        self.assertIsNone(question_comment.review_id)
+        self.assertEqual(root.review_id, review.pk)
+        self.assertIsNone(root.question_id)
+
+        self.client.force_login(author)
+        profile_url = reverse("tutors:public_profile", args=(self.tutor.public_id,))
+        self.assertContains(self.client.get(profile_url), "I found this useful too.")
+        response = self.client.post(
+            reverse("community:add_review_comment", args=(review.pk,)),
+            {"body": "A comment submitted from the profile."},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            CommunityComment.objects.filter(
+                review=review,
+                body="A comment submitted from the profile.",
+            ).exists()
+        )
+
+        reaction_url = reverse(
+            "community:toggle_reaction",
+            args=("review", review.pk),
+        )
+        review_content_type = ContentType.objects.get_for_model(review)
+        self.client.post(reaction_url, {"reaction": Reaction.Kind.LIKE})
+        self.assertEqual(
+            Reaction.objects.get(
+                user=author,
+                target_content_type=review_content_type,
+                target_object_id=review.pk,
+            ).reaction,
+            "LIKE",
+        )
+        self.client.post(reaction_url, {"reaction": Reaction.Kind.DISLIKE})
+        self.assertEqual(
+            Reaction.objects.get(
+                user=author,
+                target_content_type=review_content_type,
+                target_object_id=review.pk,
+            ).reaction,
+            "DISLIKE",
+        )
+        self.client.post(reaction_url, {"reaction": Reaction.Kind.DISLIKE})
+        self.assertFalse(
+            Reaction.objects.filter(
+                user=author,
+                target_content_type=review_content_type,
+                target_object_id=review.pk,
+            ).exists()
+        )
+        comment_reaction_url = reverse(
+            "community:toggle_reaction",
+            args=("comment", root.pk),
+        )
+        self.client.post(
+            comment_reaction_url,
+            {"reaction": Reaction.Kind.LIKE},
+        )
+        comment_content_type = ContentType.objects.get_for_model(root)
+        self.assertTrue(
+            Reaction.objects.filter(
+                user=author,
+                target_content_type=comment_content_type,
+                target_object_id=root.pk,
+                reaction=Reaction.Kind.LIKE,
+            ).exists()
+        )
+
+        reporter = self.create_adult("community.review.thread.reporter@example.com")
+        self.client.force_login(reporter)
+        report_response = self.client.post(
+            reverse("community:report_comment", args=(root.pk,)),
+            {
+                "category": Report.Category.OTHER,
+                "details": "Please review this comment.",
+            },
+        )
+        self.assertEqual(report_response.status_code, 200)
+        self.assertEqual(Report.objects.get().target, root)
+
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            reverse("admin:community_communitycomment_change", args=(root.pk,)),
+            {
+                "question": "",
+                "review": review.pk,
+                "author": author.pk,
+                "parent": "",
+                "body": root.body,
+                "deleted": "",
+                "hidden": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        root.refresh_from_db()
+        self.assertTrue(root.hidden)
+        self.client.logout()
+        self.assertNotContains(self.client.get(profile_url), root.body)
+
+    def test_public_profile_query_count_does_not_grow_with_reviews_or_comments(self):
+        viewer = self.create_adult("community.review.query.viewer@example.com")
+
+        def add_review(index):
+            reviewer = self.create_adult(
+                f"community.review.query.reviewer{index}@example.com",
+            )
+            review = Review.objects.create(
+                tutor=self.tutor,
+                reviewer=reviewer,
+                rating=4,
+                text=f"Review {index}.",
+            )
+            comment = create_comment(
+                review_id=review.pk,
+                author=viewer,
+                body=f"Comment {index}.",
+            )
+            Reaction.objects.create(
+                user=viewer,
+                target=review,
+                reaction=Reaction.Kind.LIKE,
+            )
+            Reaction.objects.create(
+                user=reviewer,
+                target=comment,
+                reaction=Reaction.Kind.DISLIKE,
+            )
+
+        add_review(0)
+        self.client.force_login(viewer)
+        profile_url = reverse("tutors:public_profile", args=(self.tutor.public_id,))
+        with CaptureQueriesContext(connection) as one_item:
+            first_response = self.client.get(profile_url)
+        self.assertEqual(first_response.status_code, 200)
+
+        for index in range(1, 8):
+            add_review(index)
+        with CaptureQueriesContext(connection) as many_items:
+            many_response = self.client.get(profile_url)
+        self.assertEqual(many_response.status_code, 200)
+        self.assertEqual(len(one_item), len(many_items))
+
+    def test_public_reviews_are_newest_first_and_paginated(self):
+        for index in range(11):
+            reviewer = self.create_adult(
+                f"community.review.page{index}@example.com",
+            )
+            Review.objects.create(
+                tutor=self.tutor,
+                reviewer=reviewer,
+                rating=(index % 5) + 1,
+                text=f"Review {index}.",
+            )
+
+        profile_url = reverse("tutors:public_profile", args=(self.tutor.public_id,))
+        first = self.client.get(profile_url)
+        first_page = first.context["reviews"]
+        self.assertEqual(first_page.paginator.count, 11)
+        self.assertEqual(first_page.paginator.per_page, 10)
+        self.assertEqual(
+            [review.pk for review in first_page.object_list],
+            list(
+                Review.objects.filter(tutor=self.tutor)
+                .order_by("-created_at", "-pk")
+                .values_list("pk", flat=True)[:10]
+            ),
+        )
+
+        second = self.client.get(f"{profile_url}?reviews_page=2")
+        self.assertEqual(len(second.context["reviews"].object_list), 1)
+        self.assertEqual(second.context["profile"].review_count, 11)
 
 
 class ReportSubmissionTests(CommunityFixtureMixin, TestCase):

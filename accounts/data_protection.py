@@ -18,6 +18,7 @@ from community.models import (
     ContactEnquiry,
     Reaction,
     Report,
+    Review,
     TutorQuestion,
 )
 from tutors.models import (
@@ -144,6 +145,7 @@ def _user_export(user):
         "parent_links": [],
         "lessons": [],
         "tutor_questions": [],
+        "reviews": [],
         "comments": [],
         "reactions": [],
         "legal_acceptances": [],
@@ -232,14 +234,48 @@ def _user_export(user):
             }
         )
 
+    for review in (
+        Review.objects.filter(reviewer=user)
+        .select_related("tutor__user")
+        .order_by("-created_at", "-pk")
+    ):
+        data["reviews"].append(
+            {
+                "tutor": review.tutor.user.public_name,
+                "rating": review.rating,
+                "text": review.text,
+                "hidden": review.hidden,
+                "created_at": _serializable(review.created_at),
+                "edited_at": _serializable(review.edited_at),
+            }
+        )
+
     for comment in (
         CommunityComment.objects.filter(author=user)
-        .select_related("question__subject")
+        .select_related(
+            "question__subject",
+            "review__tutor__user",
+        )
         .order_by("created_at", "pk")
     ):
+        if comment.question_id:
+            target = {
+                "type": "tutor_question",
+                "subject": comment.question.subject.name,
+            }
+        else:
+            target = {
+                "type": "review",
+                "tutor": comment.review.tutor.user.public_name,
+            }
         data["comments"].append(
             {
-                "subject": comment.question.subject.name,
+                "target": target,
+                "subject": (
+                    comment.question.subject.name
+                    if comment.question_id
+                    else None
+                ),
                 "body": comment.body,
                 "deleted": comment.deleted,
                 "is_reply": comment.parent_id is not None,
@@ -486,6 +522,12 @@ def _anonymize_user(user):
         answered_at=None,
         hidden=True,
     )
+    Review.objects.filter(reviewer=user).update(
+        reviewer=None,
+        hidden=True,
+        text="[Review removed after account deletion.]",
+        updated_at=now,
+    )
     TutorQuestion.objects.filter(tutor__user=user).update(
         answer="",
         answered_at=None,
@@ -514,6 +556,7 @@ def _anonymize_user(user):
         tutor = None
     if tutor is not None:
         Favourite.objects.filter(Q(user=user) | Q(tutor=tutor)).delete()
+        Review.objects.filter(tutor=tutor).update(hidden=True, updated_at=now)
         tutor.education.all().delete()
         TutorQualification.objects.filter(tutor=tutor).delete()
         SubjectOffered.objects.filter(tutor=tutor).delete()

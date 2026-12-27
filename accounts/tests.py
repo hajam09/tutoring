@@ -1282,7 +1282,12 @@ URL_ACCESS_TABLE = {
     "community:hide_profile": "moderate_accounts",
     "community:moderate_account": "moderate_accounts",
     "community:report_question": "report_content",
+    "community:report_review": "report_content",
     "community:report_comment": "report_content",
+    "community:submit_review": "review_write",
+    "community:edit_review": "review_owner_action",
+    "community:delete_review": "review_owner_action",
+    "community:add_review_comment": "community_reaction",
     "community:delete_comment": "comment_delete",
     "community:toggle_reaction": "community_reaction",
 }
@@ -1467,7 +1472,14 @@ class TableDrivenPermissionsTests(TestCase):
                 "public_id": self.booking_tutor.tutor_profile.public_id,
             },
             "community:report_question": {"question_id": 999999},
+            "community:report_review": {"review_id": 999999},
             "community:report_comment": {"comment_id": 999999},
+            "community:submit_review": {
+                "public_id": self.booking_tutor.tutor_profile.public_id,
+            },
+            "community:edit_review": {"review_id": 999999},
+            "community:delete_review": {"review_id": 999999},
+            "community:add_review_comment": {"review_id": 999999},
             "community:delete_comment": {"comment_id": 999999},
             "community:toggle_reaction": {
                 "target_type": "question",
@@ -1543,7 +1555,19 @@ class TableDrivenPermissionsTests(TestCase):
             )
         if route_name == "community:delete_comment":
             return self.client.post(url)
-        if route_name == "community:toggle_reaction":
+        if route_name == "community:submit_review":
+            return self.client.post(url, {"rating": "5", "text": "Good tutor."})
+        if route_name in {
+            "community:edit_review",
+            "community:delete_review",
+        }:
+            return self.client.post(url, {"rating": "5", "text": "Updated review."})
+        if route_name == "community:add_review_comment":
+            return self.client.post(url, {"body": "A review comment."})
+        if route_name in {
+            "community:toggle_reaction",
+            "community:add_review_comment",
+        }:
             return self.client.post(
                 url,
                 {
@@ -1664,6 +1688,15 @@ class TableDrivenPermissionsTests(TestCase):
                     elif policy == "report_person":
                         self.assertEqual(response.status_code, 403)
                     elif policy == "report_content":
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "review_write":
+                        expected_status = (
+                            403
+                            if user_kind in {"unverified", "unverified_parent"}
+                            else 302
+                        )
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "review_owner_action":
                         self.assertEqual(response.status_code, 404)
                     elif policy == "comment_delete":
                         self.assertEqual(response.status_code, 404)

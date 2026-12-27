@@ -23,6 +23,7 @@ from .forms import (
     ContactEnquiryForm,
     ModerationActionForm,
     ReportForm,
+    ReviewForm,
     TutorAnswerForm,
     TutorQuestionForm,
 )
@@ -34,14 +35,19 @@ from .services import (
     ModerationActionError,
     ReactionError,
     ReportSubmissionError,
+    ReviewActionError,
     TutorQuestionError,
     answer_tutor_question,
     consume_submission_rate_limit,
     comment_can_be_reported,
     create_comment,
+    create_review,
     create_tutor_question,
+    delete_review,
     delete_comment,
+    edit_review,
     hide_tutor_profile,
+    may_review_tutor,
     question_visible_to_user,
     report_target_is_allowed,
     restore_account,
@@ -51,7 +57,7 @@ from .services import (
     suspend_account,
     toggle_reaction,
 )
-from .models import CommunityComment, Reaction, TutorQuestion
+from .models import CommunityComment, Reaction, Review, TutorQuestion
 
 
 def _require_staff_permission(user, permission):
@@ -279,6 +285,8 @@ def _render_tutor_questions(
             "parent",
             "parent__author",
             "parent__author__student_profile",
+            "review__tutor__user",
+            "review__reviewer",
         )
         .annotate(
             like_count=Count(
@@ -355,6 +363,169 @@ def _render_tutor_questions(
 
 
 @login_required
+@require_POST
+def submit_review_view(request, public_id):
+    profile = get_object_or_404(
+        TutorProfile.objects.publicly_visible(),
+        public_id=public_id,
+    )
+    if (
+        not request.user.is_active
+        or request.user.is_suspended
+        or not can_interact(request.user)
+    ):
+        raise InteractionPermissionDenied
+
+    form = ReviewForm(request.POST)
+    if form.is_valid():
+        try:
+            create_review(
+                tutor_id=profile.pk,
+                reviewer=request.user,
+                rating=form.cleaned_data["rating"],
+                text=form.cleaned_data["text"],
+            )
+        except ReviewActionError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, "Your review has been submitted.")
+    else:
+        messages.error(
+            request,
+            " ".join(
+                message
+                for messages_for_field in form.errors.values()
+                for message in messages_for_field
+            ),
+        )
+    return _safe_redirect(
+        request,
+        redirect("tutors:public_profile", public_id=profile.public_id).url,
+    )
+
+
+@login_required
+@require_POST
+def edit_review_view(request, review_id):
+    review = get_object_or_404(
+        Review.objects.select_related("tutor"),
+        pk=review_id,
+        reviewer=request.user,
+    )
+    if (
+        not request.user.is_active
+        or request.user.is_suspended
+        or not can_interact(request.user)
+    ):
+        raise InteractionPermissionDenied
+
+    form = ReviewForm(request.POST)
+    if form.is_valid():
+        try:
+            edit_review(
+                review_id=review.pk,
+                reviewer=request.user,
+                rating=form.cleaned_data["rating"],
+                text=form.cleaned_data["text"],
+            )
+        except ReviewActionError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, "Your review has been updated.")
+    else:
+        messages.error(
+            request,
+            " ".join(
+                message
+                for messages_for_field in form.errors.values()
+                for message in messages_for_field
+            ),
+        )
+    return _safe_redirect(
+        request,
+        redirect(
+            "tutors:public_profile",
+            public_id=review.tutor.public_id,
+        ).url,
+    )
+
+
+@login_required
+@require_POST
+def delete_review_view(request, review_id):
+    review = get_object_or_404(
+        Review.objects.select_related("tutor"),
+        pk=review_id,
+        reviewer=request.user,
+    )
+    try:
+        delete_review(review_id=review.pk, reviewer=request.user)
+    except ReviewActionError as error:
+        raise Http404 from error
+    messages.success(request, "Your review has been deleted.")
+    return _safe_redirect(
+        request,
+        redirect(
+            "tutors:public_profile",
+            public_id=review.tutor.public_id,
+        ).url,
+    )
+
+
+@login_required
+@require_POST
+def add_review_comment_view(request, review_id):
+    if (
+        not request.user.is_active
+        or request.user.is_suspended
+        or not can_interact(request.user)
+    ):
+        raise InteractionPermissionDenied
+    review = get_object_or_404(
+        Review.objects.select_related("tutor"),
+        pk=review_id,
+        hidden=False,
+        reviewer__is_active=True,
+        reviewer__is_suspended=False,
+        tutor__in=TutorProfile.objects.publicly_visible().values("pk"),
+    )
+    raw_parent_id = request.POST.get("parent_id", "").strip()
+    try:
+        parent_id = int(raw_parent_id) if raw_parent_id else None
+    except (TypeError, ValueError):
+        parent_id = -1
+    form = CommentForm(request.POST)
+    if form.is_valid():
+        try:
+            create_comment(
+                review_id=review.pk,
+                author=request.user,
+                body=form.cleaned_data["body"],
+                parent_id=parent_id,
+            )
+        except TutorQuestionError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, "Your comment has been posted.")
+    else:
+        messages.error(
+            request,
+            " ".join(
+                message
+                for messages_for_field in form.errors.values()
+                for message in messages_for_field
+            ),
+        )
+    return _safe_redirect(
+        request,
+        redirect(
+            "tutors:public_profile",
+            public_id=review.tutor.public_id,
+        ).url,
+    )
+
+
+@login_required
 def report_question(request, question_id):
     question = get_object_or_404(
         TutorQuestion.objects.select_related("tutor__user", "asker"),
@@ -386,11 +557,41 @@ def report_question(request, question_id):
 
 
 @login_required
+def report_review(request, review_id):
+    review = get_object_or_404(
+        Review.objects.select_related("tutor__user", "reviewer"),
+        pk=review_id,
+    )
+    if not report_target_is_allowed(request.user, review):
+        raise Http404
+    form = ReportForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            submit_report(
+                reporter=request.user,
+                target=review,
+                category=form.cleaned_data["category"],
+                details=form.cleaned_data["details"],
+            )
+        except ReportSubmissionError as error:
+            form.add_error(None, str(error))
+        else:
+            return render(request, "community/report_submitted.html")
+    return render(
+        request,
+        "community/report_form.html",
+        {"form": form, "target_name": review.tutor.user.public_name},
+    )
+
+
+@login_required
 def report_comment(request, comment_id):
     comment = get_object_or_404(
         CommunityComment.objects.select_related(
             "question__tutor__user",
             "question__asker",
+            "review__tutor__user",
+            "review__reviewer",
             "author",
         ),
         pk=comment_id,
@@ -439,13 +640,20 @@ def _safe_redirect(request, fallback_url):
 @require_POST
 def delete_comment_view(request, comment_id):
     comment = get_object_or_404(
-        CommunityComment.objects.select_related("question__tutor"),
+        CommunityComment.objects.select_related(
+            "question__tutor",
+            "review__tutor",
+        ),
         pk=comment_id,
         author=request.user,
     )
     fallback_url = redirect(
-        "community:tutor_questions",
-        public_id=comment.question.tutor.public_id,
+        (
+            "community:tutor_questions"
+            if comment.question_id
+            else "tutors:public_profile"
+        ),
+        public_id=comment.tutor_profile.public_id,
     ).url
     try:
         delete_comment(comment_id=comment.pk, author=request.user)
@@ -465,17 +673,33 @@ def toggle_reaction_view(request, target_type, target_id):
             pk=target_id,
         )
         tutor = target.tutor
-    elif target_type == "comment":
+        fallback_name = "community:tutor_questions"
+    elif target_type == "review":
         target = get_object_or_404(
-            CommunityComment.objects.select_related("question__tutor"),
+            Review.objects.select_related("tutor"),
             pk=target_id,
         )
-        tutor = target.question.tutor
+        tutor = target.tutor
+        fallback_name = "tutors:public_profile"
+    elif target_type == "comment":
+        target = get_object_or_404(
+            CommunityComment.objects.select_related(
+                "question__tutor",
+                "review__tutor",
+            ),
+            pk=target_id,
+        )
+        tutor = target.tutor_profile
+        fallback_name = (
+            "community:tutor_questions"
+            if target.question_id
+            else "tutors:public_profile"
+        )
     else:
         raise Http404
 
     fallback_url = redirect(
-        "community:tutor_questions",
+        fallback_name,
         public_id=tutor.public_id,
     ).url
     try:

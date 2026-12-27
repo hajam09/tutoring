@@ -9,7 +9,19 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, F, IntegerField, Q, Value, When
+from django.db.models import (
+    Avg,
+    Case,
+    Count,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.services import get_approved_children
@@ -23,6 +35,7 @@ from .models import (
     ModerationAuditEntry,
     Reaction,
     Report,
+    Review,
     SubmissionRateLimit,
     TutorQuestion,
 )
@@ -52,6 +65,145 @@ class ContactEmailError(Exception):
 
 class TutorQuestionError(Exception):
     pass
+
+
+class ReviewActionError(Exception):
+    pass
+
+
+def may_review_tutor(reviewer, tutor):
+    if (
+        not _can_post(reviewer)
+        or tutor.user_id == reviewer.pk
+        or not TutorProfile.objects.publicly_visible().filter(pk=tutor.pk).exists()
+    ):
+        return False
+
+    completed_lessons = Lesson.objects.filter(
+        tutor=tutor,
+        status=Lesson.Status.COMPLETED,
+    )
+    if completed_lessons.filter(student=reviewer).exists():
+        return True
+    return (
+        reviewer.role == User.Role.PARENT
+        and completed_lessons.filter(
+            student__in=get_approved_children(reviewer),
+        ).exists()
+    )
+
+
+def annotate_public_review_stats(queryset):
+    stats = (
+        Review.objects.filter(
+            tutor_id=OuterRef("pk"),
+            hidden=False,
+            reviewer__is_active=True,
+            reviewer__is_suspended=False,
+        )
+        .order_by()
+        .values("tutor_id")
+        .annotate(average=Avg("rating"), count=Count("pk"))
+    )
+    return queryset.annotate(
+        average_rating=Subquery(stats.values("average")[:1]),
+        review_count=Coalesce(
+            Subquery(stats.values("count")[:1]),
+            Value(0),
+        ),
+    )
+
+
+def _validate_review_content(rating, text):
+    try:
+        rating = int(rating)
+    except (TypeError, ValueError) as error:
+        raise ReviewActionError("Choose a rating from 1 to 5.") from error
+    text = (text or "").strip()
+    if rating not in range(1, 6):
+        raise ReviewActionError("Choose a rating from 1 to 5.")
+    if not text or len(text) > 2000:
+        raise ReviewActionError("Enter a review of up to 2000 characters.")
+    try:
+        validate_public_tutor_text(text)
+    except ValidationError as error:
+        raise ReviewActionError(
+            "Do not include personal information, email addresses, phone numbers or links."
+        ) from error
+    return rating, text
+
+
+def create_review(*, tutor_id, reviewer, rating, text):
+    if not _can_post(reviewer):
+        raise ReviewActionError("You cannot post a review at this time.")
+    rating, text = _validate_review_content(rating, text)
+    try:
+        with transaction.atomic():
+            reviewer = User.objects.select_for_update().get(pk=reviewer.pk)
+            tutor = (
+                TutorProfile.objects.publicly_visible()
+                .select_for_update()
+                .filter(pk=tutor_id)
+                .first()
+            )
+            if tutor is None or not may_review_tutor(reviewer, tutor):
+                raise ReviewActionError(
+                    "You can review a tutor after a completed lesson with them."
+                )
+            if Review.objects.filter(tutor=tutor, reviewer=reviewer).exists():
+                raise ReviewActionError("You have already reviewed this tutor.")
+            try:
+                with transaction.atomic():
+                    return Review.objects.create(
+                        tutor=tutor,
+                        reviewer=reviewer,
+                        rating=rating,
+                        text=text,
+                    )
+            except IntegrityError as error:
+                raise ReviewActionError(
+                    "You have already reviewed this tutor."
+                ) from error
+    except User.DoesNotExist as error:
+        raise ReviewActionError("Your account is no longer available.") from error
+
+
+def edit_review(*, review_id, reviewer, rating, text):
+    if not _can_post(reviewer):
+        raise ReviewActionError("You cannot edit a review at this time.")
+    rating, text = _validate_review_content(rating, text)
+    with transaction.atomic():
+        review = (
+            Review.objects.select_for_update()
+            .select_related("tutor")
+            .filter(pk=review_id, reviewer=reviewer)
+            .first()
+        )
+        if review is None:
+            raise ReviewActionError("You cannot edit this review.")
+        if not may_review_tutor(reviewer, review.tutor):
+            raise ReviewActionError(
+                "You no longer have access to review this tutor."
+            )
+        review.rating = rating
+        review.text = text
+        review.edited_at = timezone.now()
+        review.save(
+            update_fields=("rating", "text", "edited_at", "updated_at"),
+        )
+        return review
+
+
+def delete_review(*, review_id, reviewer):
+    with transaction.atomic():
+        review = (
+            Review.objects.select_for_update()
+            .filter(pk=review_id, reviewer=reviewer)
+            .first()
+        )
+        if review is None:
+            raise ReviewActionError("You cannot delete this review.")
+        review.delete()
 
 
 def consume_submission_rate_limit(*, scope, key, limit, now=None):
@@ -104,23 +256,49 @@ def question_visible_to_user(question, user):
     )
 
 
-def comment_visible_to_user(comment, user):
-    question_is_public = (
-        not comment.question.hidden
-        and bool(comment.question.answer)
-        and comment.question.answered_at is not None
+def review_is_public(review):
+    return (
+        not review.hidden
+        and review.reviewer_id is not None
+        and review.reviewer.is_active
+        and not review.reviewer.is_suspended
         and TutorProfile.objects.publicly_visible()
-        .filter(pk=comment.question.tutor_id)
+        .filter(pk=review.tutor_id)
         .exists()
     )
-    if question_is_public and not comment.hidden:
+
+
+def comment_target_is_public(comment):
+    if comment.question_id:
+        return (
+            not comment.question.hidden
+            and bool(comment.question.answer)
+            and comment.question.answered_at is not None
+            and TutorProfile.objects.publicly_visible()
+            .filter(pk=comment.question.tutor_id)
+            .exists()
+        )
+    return review_is_public(comment.review)
+
+
+def comment_visible_to_user(comment, user):
+    if comment.question_id:
+        owner_ids = (
+            comment.question.asker_id,
+            comment.question.tutor.user_id,
+        )
+    else:
+        owner_ids = (
+            comment.review.reviewer_id,
+            comment.review.tutor.user_id,
+        )
+    if comment_target_is_public(comment) and not comment.hidden:
         return True
     return bool(
         user.is_authenticated
         and (
             comment.author_id == user.pk
-            or comment.question.asker_id == user.pk
-            or comment.question.tutor.user_id == user.pk
+            or user.pk in owner_ids
             or (user.is_active and user.is_staff)
         )
     )
@@ -174,9 +352,18 @@ def create_tutor_question(*, tutor_id, asker, subject, question):
         )
 
 
-def create_comment(*, question_id, author, body, parent_id=None):
+def create_comment(
+    *,
+    author,
+    body,
+    parent_id=None,
+    question_id=None,
+    review_id=None,
+):
     if not _can_post(author):
         raise TutorQuestionError("You cannot post a comment at this time.")
+    if (question_id is None) == (review_id is None):
+        raise TutorQuestionError("Choose one item to comment on.")
     body = (body or "").strip()
     if not body or len(body) > 2000:
         raise TutorQuestionError("Enter a comment of up to 2000 characters.")
@@ -193,29 +380,55 @@ def create_comment(*, question_id, author, body, parent_id=None):
         ) from error
 
     with transaction.atomic():
-        question = (
-            TutorQuestion.objects.select_for_update()
-            .filter(
-                pk=question_id,
-                hidden=False,
-                answer__gt="",
-                answered_at__isnull=False,
-                tutor__in=TutorProfile.objects.publicly_visible().values("pk"),
+        question = None
+        review = None
+        if question_id is not None:
+            question = (
+                TutorQuestion.objects.select_for_update()
+                .filter(
+                    pk=question_id,
+                    hidden=False,
+                    answer__gt="",
+                    answered_at__isnull=False,
+                    tutor__in=TutorProfile.objects.publicly_visible().values("pk"),
+                )
+                .first()
             )
-            .first()
-        )
-        if question is None:
-            raise TutorQuestionError("Comments are only available on public answers.")
+            if question is None:
+                raise TutorQuestionError(
+                    "Comments are only available on public answers."
+                )
+        else:
+            review = (
+                Review.objects.select_for_update()
+                .filter(
+                    pk=review_id,
+                    hidden=False,
+                    reviewer__is_active=True,
+                    reviewer__is_suspended=False,
+                    tutor__in=TutorProfile.objects.publicly_visible().values("pk"),
+                )
+                .first()
+            )
+            if review is None:
+                raise TutorQuestionError(
+                    "Comments are only available on public reviews."
+                )
         parent = None
         if parent_id is not None:
+            parent_target = (
+                {"question": question, "review__isnull": True}
+                if question is not None
+                else {"review": review, "question__isnull": True}
+            )
             parent = (
                 CommunityComment.objects.select_for_update()
                 .filter(
                     pk=parent_id,
-                    question=question,
                     parent__isnull=True,
                     hidden=False,
                     deleted=False,
+                    **parent_target,
                 )
                 .first()
             )
@@ -225,6 +438,7 @@ def create_comment(*, question_id, author, body, parent_id=None):
                 )
         return CommunityComment.objects.create(
             question=question,
+            review=review,
             author=author,
             parent=parent,
             body=body,
@@ -271,16 +485,13 @@ def _reaction_target_is_public(target):
             .filter(pk=target.tutor_id)
             .exists()
         )
+    if isinstance(target, Review):
+        return review_is_public(target)
     if isinstance(target, CommunityComment):
         return (
             not target.hidden
             and not target.deleted
-            and not target.question.hidden
-            and bool(target.question.answer)
-            and target.question.answered_at is not None
-            and TutorProfile.objects.publicly_visible()
-            .filter(pk=target.question.tutor_id)
-            .exists()
+            and comment_target_is_public(target)
         )
     return False
 
@@ -299,12 +510,21 @@ def toggle_reaction(*, user, target, reaction_kind):
                 .filter(pk=target.pk)
                 .first()
             )
+        elif isinstance(target, Review):
+            target = (
+                Review.objects.select_for_update()
+                .select_related("tutor__user", "reviewer")
+                .filter(pk=target.pk)
+                .first()
+            )
         elif isinstance(target, CommunityComment):
             target = (
                 CommunityComment.objects.select_for_update()
                 .select_related(
                     "question__tutor__user",
                     "question__asker",
+                    "review__tutor__user",
+                    "review__reviewer",
                 )
                 .filter(pk=target.pk)
                 .first()
@@ -440,6 +660,23 @@ def _send_safeguarding_report_email(report_id, recipients):
 def report_target_is_allowed(reporter, target):
     if isinstance(target, TutorProfile):
         return TutorProfile.objects.publicly_visible().filter(pk=target.pk).exists()
+    if isinstance(target, Review):
+        return (
+            not target.hidden
+            and target.reviewer_id is not None
+            and target.reviewer_id != reporter.pk
+            and target.reviewer.is_active
+            and not target.reviewer.is_suspended
+            and TutorProfile.objects.publicly_visible()
+            .filter(pk=target.tutor_id)
+            .exists()
+        ) or bool(
+            reporter.is_authenticated
+            and (
+                target.reviewer_id == reporter.pk
+                or (reporter.is_active and reporter.is_staff)
+            )
+        )
     if isinstance(target, TutorQuestion):
         return question_visible_to_user(target, reporter)
     if isinstance(target, CommunityComment):

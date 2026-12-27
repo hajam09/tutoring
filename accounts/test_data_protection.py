@@ -24,6 +24,7 @@ from community.models import (
     ContactEnquiry,
     Reaction,
     Report,
+    Review,
     TutorQuestion,
 )
 from bookings.models import Lesson
@@ -362,6 +363,48 @@ class DataProtectionTests(TestCase):
             own_comment.body,
         )
         self.assertEqual(len(exported["reactions"]), 2)
+
+    def test_reviews_are_exported_and_anonymized_when_reviewer_is_deleted(self):
+        from accounts.data_protection import (
+            _user_export,
+            create_deletion_request,
+            review_deletion_request,
+        )
+
+        reviewer = self.make_user("review-export@example.com", User.Role.STUDENT)
+        tutor = self.make_user("review-export-tutor@example.com", User.Role.TUTOR)
+        review = Review.objects.create(
+            tutor=tutor.tutor_profile,
+            reviewer=reviewer,
+            rating=4,
+            text="Clear explanations.",
+        )
+        CommunityComment.objects.create(
+            review=review,
+            author=reviewer,
+            body="This review helped.",
+        )
+        self.assertEqual(_user_export(reviewer)["reviews"][0]["text"], "Clear explanations.")
+        self.assertEqual(
+            _user_export(reviewer)["comments"][0]["target"]["type"],
+            "review",
+        )
+        self.assertEqual(_user_export(tutor)["reviews"], [])
+
+        deletion_request = create_deletion_request(reviewer)
+        admin = User.objects.create_superuser(
+            email="review-export-admin@example.com",
+            password="Valid-password-123",
+        )
+        review_deletion_request(
+            deletion_request.pk,
+            admin,
+            DeletionRequest.Status.APPROVED,
+        )
+        review.refresh_from_db()
+        self.assertIsNone(review.reviewer_id)
+        self.assertTrue(review.hidden)
+        self.assertEqual(review.text, "[Review removed after account deletion.]")
 
     def test_parent_child_export_denies_adult_and_lapsed_links(self):
         parent, child, link = self.create_parent_child(age=16)
