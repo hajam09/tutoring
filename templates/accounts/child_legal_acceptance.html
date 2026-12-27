@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Review notices for {{ child.public_name }} | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Review notices for {{ child.public_name }}</h1>
+    <p>
+        Please read and accept the current notices on behalf of this child.
+    </p>
+    <ul>
+        <li><a href="{% url 'accounts:terms' %}">Terms version {{ terms_version }}</a></li>
+        <li>
+            <a href="{% url 'accounts:privacy' %}">
+                Privacy notice version {{ privacy_version }}
+            </a>
+        </li>
+    </ul>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-primary" type="submit">Accept for child</button>
+    </form>
+{% endblock %}

@@ -32,8 +32,10 @@ class Report(models.Model):
 
     reporter = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
+        on_delete=models.SET_NULL,
         related_name="submitted_reports",
+        null=True,
+        blank=True,
     )
     target_content_type = models.ForeignKey(
         ContentType,

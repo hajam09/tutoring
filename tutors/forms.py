@@ -428,7 +428,7 @@ class SubjectOfferedDeleteForm(forms.Form):
 
 
 class TutorProfileForm(forms.ModelForm):
-    picture = ProfilePictureField(required=False)
+    picture = ProfilePictureField(required=False, widget=forms.FileInput)
     clear_picture = forms.BooleanField(required=False)
     confirm_adult = forms.BooleanField(
         required=False,

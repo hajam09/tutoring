@@ -1,11 +1,20 @@
+import mimetypes
+from pathlib import Path
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required, login_required
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
-from django.http import HttpResponseNotAllowed
+from django.db import IntegrityError, transaction
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpResponse,
+    HttpResponseNotAllowed,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib import messages
 from django.utils import timezone
@@ -15,13 +24,22 @@ from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
 from .forms import (
+    ConfirmRequestForm,
+    DeletionReviewForm,
+    LegalAcceptanceForm,
     ParentChildRegistrationForm,
     ParentCodeRequestForm,
     ProfileForm,
+    ReauthenticatedExportForm,
     RegistrationForm,
     ResendVerificationForm,
 )
-from .models import ParentLink, ParentProfile, StudentProfile
+from .models import (
+    DeletionRequest,
+    ParentLink,
+    ParentProfile,
+    StudentProfile,
+)
 from .permissions import (
     RoleRequiredMixin,
     has_active_verified_parent_link,
@@ -47,6 +65,17 @@ from .verification import (
     send_verification_email,
     send_child_setup_email,
 )
+from .data_protection import (
+    create_data_export,
+    create_deletion_request,
+    current_legal_versions,
+    has_current_legal_acceptance,
+    record_legal_acceptance,
+    review_deletion_request,
+    needs_parent_legal_acceptance,
+    withdraw_child_consent,
+)
+from tutors.models import TutorProfile
 
 User = get_user_model()
 
@@ -62,6 +91,7 @@ def register(request):
                     profile = StudentProfile.objects.get(user=user)
                     profile.date_of_birth = form.cleaned_data["date_of_birth"]
                     profile.save(update_fields=["date_of_birth", "updated_at"])
+                record_legal_acceptance(user)
             send_verification_email(request, user)
             return redirect("accounts:check_email")
     else:
@@ -162,6 +192,312 @@ def profile(request):
     )
 
 
+@login_not_required
+def profile_picture(request, user_id):
+    user = get_object_or_404(User, pk=user_id)
+    is_public_tutor = (
+        user.role == User.Role.TUTOR
+        and TutorProfile.objects.publicly_visible().filter(user_id=user.pk).exists()
+    )
+    is_owner = (
+        user.is_active
+        and request.user.is_authenticated
+        and request.user.pk == user.pk
+    )
+    is_parent = (
+        user.is_active
+        and request.user.is_authenticated
+        and get_approved_children(request.user).filter(pk=user.pk).exists()
+    )
+    is_permitted_staff = request.user.is_authenticated and (
+        request.user.is_superuser
+        or (request.user.is_staff and request.user.has_perm("accounts.view_user"))
+    )
+    if not (is_public_tutor or is_owner or is_parent or is_permitted_staff):
+        raise Http404
+    if not user.picture:
+        raise Http404
+
+    try:
+        picture_file = user.picture.storage.open(user.picture.name, "rb")
+    except FileNotFoundError:
+        legacy_path = (Path(settings.MEDIA_ROOT) / user.picture.name).resolve()
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        if media_root not in legacy_path.parents or not legacy_path.is_file():
+            raise Http404
+        picture_file = legacy_path.open("rb")
+
+    content_type = (
+        mimetypes.guess_type(user.picture.name)[0] or "application/octet-stream"
+    )
+    return FileResponse(picture_file, content_type=content_type)
+
+
+@login_not_required
+def terms_page(request):
+    terms_version, _ = current_legal_versions()
+    return render(
+        request,
+        "accounts/legal_notice.html",
+        {
+            "notice_type": "Terms",
+            "version": terms_version,
+            "placeholder_heading": "Terms placeholder",
+            "placeholder_text": (
+                "PLACEHOLDER: Replace this section with terms reviewed and "
+                "approved for this service."
+            ),
+        },
+    )
+
+
+@login_not_required
+def privacy_page(request):
+    _, privacy_version = current_legal_versions()
+    return render(
+        request,
+        "accounts/legal_notice.html",
+        {
+            "notice_type": "Privacy notice",
+            "version": privacy_version,
+            "placeholder_heading": "Privacy notice placeholder",
+            "placeholder_text": (
+                "PLACEHOLDER: Replace this section with a privacy notice "
+                "reviewed and approved for this service."
+            ),
+        },
+    )
+
+
+@login_required
+def accept_legal(request):
+    if needs_parent_legal_acceptance(request.user):
+        return redirect("accounts:child_legal_required")
+    if request.method == "POST":
+        form = LegalAcceptanceForm(request.POST)
+        if form.is_valid():
+            record_legal_acceptance(request.user)
+            return redirect("accounts:dashboard")
+    else:
+        form = LegalAcceptanceForm()
+    terms_version, privacy_version = current_legal_versions()
+    return render(
+        request,
+        "accounts/legal_acceptance.html",
+        {
+            "form": form,
+            "terms_version": terms_version,
+            "privacy_version": privacy_version,
+        },
+    )
+
+
+def _export_subject(request, child_id):
+    if not child_id:
+        return request.user
+    if request.user.role != User.Role.PARENT:
+        raise Http404
+    child = get_object_or_404(
+        get_approved_children(request.user),
+        pk=child_id,
+    )
+    profile = child.student_profile
+    if profile.date_of_birth is None or profile.age >= 13:
+        raise Http404
+    return child
+
+
+@login_required
+def child_legal_required(request):
+    return render(request, "accounts/child_legal_required.html")
+
+
+@role_required(User.Role.PARENT)
+@verified_email_required
+def accept_child_legal(request, child_id):
+    child = get_object_or_404(
+        get_approved_children(request.user),
+        pk=child_id,
+    )
+    profile = child.student_profile
+    if profile.date_of_birth is not None and profile.age >= 13:
+        raise Http404
+    if request.method == "POST":
+        form = LegalAcceptanceForm(request.POST)
+        if form.is_valid():
+            record_legal_acceptance(child, accepted_by=request.user)
+            messages.success(request, "The current notices were accepted for the child.")
+            return redirect("accounts:parent_child_detail", profile_uuid=profile.uuid)
+    else:
+        form = LegalAcceptanceForm()
+    terms_version, privacy_version = current_legal_versions()
+    return render(
+        request,
+        "accounts/child_legal_acceptance.html",
+        {
+            "child": child,
+            "form": form,
+            "terms_version": terms_version,
+            "privacy_version": privacy_version,
+        },
+    )
+
+
+@login_required
+def export_data(request):
+    child_id = (
+        request.POST.get("child_id")
+        if request.method == "POST"
+        else request.GET.get("child_id")
+    )
+    subject = _export_subject(request, child_id)
+    if request.method == "POST":
+        form = ReauthenticatedExportForm(request.POST)
+        if form.is_valid():
+            if not request.user.check_password(form.cleaned_data["password"]):
+                form.add_error("password", "The password did not match.")
+            else:
+                archive_data = create_data_export(
+                    subject,
+                    requested_by=request.user,
+                )
+                response = HttpResponse(
+                    archive_data,
+                    content_type="application/zip",
+                )
+                response["Content-Disposition"] = (
+                    'attachment; filename="tutoring-data-export.zip"'
+                )
+                response["Cache-Control"] = "private, no-store"
+                return response
+    else:
+        form = ReauthenticatedExportForm(initial={"child_id": child_id})
+    return render(
+        request,
+        "accounts/data_export.html",
+        {"form": form, "exported_user": subject},
+    )
+
+
+def _deletion_subject(request, child_id):
+    if not child_id:
+        return request.user
+    if request.user.role != User.Role.PARENT:
+        raise Http404
+    child = get_object_or_404(
+        get_approved_children(request.user),
+        pk=child_id,
+    )
+    profile = child.student_profile
+    if profile.date_of_birth is None or profile.age >= 13:
+        raise Http404
+    return child
+
+
+@login_required
+def request_deletion(request):
+    child_id = (
+        request.POST.get("subject_id")
+        if request.method == "POST"
+        else request.GET.get("child_id")
+    )
+    subject = _deletion_subject(request, child_id)
+    if request.method == "POST":
+        form = ConfirmRequestForm(request.POST)
+        if form.is_valid():
+            if DeletionRequest.objects.filter(
+                user=subject,
+                status=DeletionRequest.Status.PENDING,
+            ).exists():
+                messages.info(request, "A deletion request is already pending.")
+            else:
+                try:
+                    with transaction.atomic():
+                        create_deletion_request(
+                            subject,
+                            requested_by=request.user,
+                        )
+                except IntegrityError:
+                    messages.info(request, "A deletion request is already pending.")
+                else:
+                    messages.success(
+                        request,
+                        "Your deletion request has been sent for staff review.",
+                    )
+            return redirect("accounts:profile")
+    else:
+        form = ConfirmRequestForm(initial={"subject_id": child_id})
+    return render(
+        request,
+        "accounts/deletion_request.html",
+        {"form": form, "subject": subject, "subject_id": child_id},
+    )
+
+
+@role_required(User.Role.PARENT)
+@verified_email_required
+def withdraw_child_consent_view(request, child_id):
+    link = get_object_or_404(
+        ParentLink.objects.select_related("student__student_profile"),
+        parent=request.user,
+        student_id__in=get_approved_children(request.user).values("pk"),
+        student_id=child_id,
+        status=ParentLink.Status.APPROVED,
+        consent_given_by=request.user,
+    )
+    profile = link.student.student_profile
+    if profile.date_of_birth is None or profile.age >= 13:
+        raise Http404
+    if request.method == "POST":
+        form = ConfirmRequestForm(request.POST)
+        if form.is_valid():
+            withdraw_child_consent(request.user, link.student)
+            messages.success(
+                request,
+                "The child account has been deactivated and future lessons cancelled.",
+            )
+            return redirect("accounts:parent_dashboard")
+    else:
+        form = ConfirmRequestForm()
+    return render(
+        request,
+        "accounts/withdraw_child_consent.html",
+        {"form": form, "child": link.student},
+    )
+
+
+@login_required
+def review_deletion_request_view(request, request_id):
+    if not (
+        request.user.is_active
+        and request.user.is_staff
+        and request.user.has_perm("accounts.approve_deletionrequest")
+    ):
+        raise PermissionDenied
+    deletion_request = get_object_or_404(
+        DeletionRequest.objects.select_related("user", "requested_by"),
+        pk=request_id,
+    )
+    if request.method == "POST":
+        form = DeletionReviewForm(request.POST)
+        if form.is_valid():
+            review_deletion_request(
+                deletion_request.pk,
+                request.user,
+                form.cleaned_data["decision"],
+                form.cleaned_data["review_note"],
+            )
+            messages.success(request, "The deletion request has been reviewed.")
+            return redirect("admin:accounts_deletionrequest_changelist")
+    else:
+        form = DeletionReviewForm()
+    return render(
+        request,
+        "accounts/deletion_review.html",
+        {"form": form, "deletion_request": deletion_request},
+    )
+
+
 @login_required
 def dashboard_redirect(request):
     dashboard_names = {
@@ -243,10 +579,28 @@ def parent_child_detail(request, profile_uuid):
         get_approved_children(request.user),
         student_profile__uuid=profile_uuid,
     )
+    consent_link = ParentLink.objects.filter(
+        parent=request.user,
+        student=child,
+        status=ParentLink.Status.APPROVED,
+        consent_given_by=request.user,
+    ).first()
     return render(
         request,
         "accounts/parent_child_detail.html",
-        {"child": child},
+        {
+            "child": child,
+            "can_withdraw_child_consent": (
+                child.student_profile.date_of_birth is not None
+                and child.student_profile.age < 13
+                and consent_link is not None
+            ),
+            "child_legal_acceptance_needed": (
+                (child.student_profile.date_of_birth is None
+                 or child.student_profile.age < 13)
+                and not has_current_legal_acceptance(child)
+            ),
+        },
     )
 
 
@@ -277,6 +631,7 @@ def register_child(request):
                     consent_given_by=request.user,
                     setup_email_sent_at=now,
                 )
+                record_legal_acceptance(child, accepted_by=request.user)
                 send_child_setup_email(request, child)
             return redirect("accounts:parent_dashboard")
     else:

@@ -25,7 +25,39 @@
 
 The project uses SQLite by default. Set `DATABASE_URL` to configure another
 database. Run `python manage.py migrate` to create the database tables. With
-`DEBUG=True`, verification emails are printed to the development server console.
+`DEBUG=True`, email contents and recipients are suppressed from the development
+server console to prevent verification tokens and personal details entering
+logs. Configure an email backend if you need to deliver development emails.
+
+The Terms and Privacy pages currently contain marked placeholders, not final
+legal wording. Increment `TERMS_VERSION` or `PRIVACY_NOTICE_VERSION` when the
+corresponding approved notice changes; signed-in users must then accept it
+before continuing.
+
+Profile pictures are stored under `PRIVATE_MEDIA_ROOT` and served through
+permission-checked URLs. After deploying this change, run
+`python manage.py move_profile_pictures` once to safely move existing pictures
+out of `MEDIA_ROOT`. Do not configure a web server to serve the old
+`profile_pictures/` directory as public media.
+
+## Proposed data-retention choices — please confirm
+
+- On approved deletion, deactivate the account, replace its identifying fields,
+  clear a student's date of birth, rotate public/link identifiers, and delete
+  profile pictures, tutor qualification files and badge evidence.
+- Keep lesson and append-only payment history because lessons and amounts are
+  needed to preserve booking and payment records. The retention duration still
+  needs confirmation.
+- Keep reports and moderation, badge-review, and deletion audit records for
+  staff review. Detach the reporter/account references where possible; report
+  details remain restricted to permitted staff. The retention duration still
+  needs confirmation.
+- Keep legal acceptance versions/timestamps and under-13 consent history, but
+  detach account and accepting-person references after approved deletion.
+- Keep a minimal export/deletion audit record, including whether safeguarding
+  data was excluded and flagged for staff review, without retaining a link to
+  the anonymised account. Downloaded export archives are not retained by the
+  application.
 
 ## Permissions
 

@@ -7,7 +7,7 @@
     <h1>{{ child.get_full_name }}</h1>
     {% if child.picture %}
         <img class="rounded-circle mb-3"
-             src="{{ child.picture.url }}"
+             src="{% url 'accounts:profile_picture' child.pk %}"
              alt="{{ child.get_full_name }}"
              width="128"
              height="128">
@@ -66,5 +66,34 @@
            href="{% url 'payments:list' %}?student={{ child.pk }}">
             View payments
         </a>
+    </section>
+    <section class="mt-4" aria-labelledby="child-data-heading">
+        <h2 id="child-data-heading">Child's personal data</h2>
+        {% if child_legal_acceptance_needed %}
+            <p>
+                <a href="{% url 'accounts:accept_child_legal' child.pk %}">
+                    Review current notices for this child
+                </a>
+            </p>
+        {% endif %}
+        <p>
+            <a href="{% url 'accounts:export_data' %}?child_id={{ child.pk }}">
+                Download this child's data
+            </a>
+        </p>
+        {% if child.student_profile.date_of_birth and child.student_profile.age < 13 %}
+            <p>
+                <a href="{% url 'accounts:request_deletion' %}?child_id={{ child.pk }}">
+                    Request deletion of this child's data
+                </a>
+            </p>
+        {% endif %}
+        {% if can_withdraw_child_consent %}
+            <p>
+                <a href="{% url 'accounts:withdraw_child_consent' child.pk %}">
+                    Withdraw parental consent
+                </a>
+            </p>
+        {% endif %}
     </section>
 {% endblock %}

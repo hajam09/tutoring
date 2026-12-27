@@ -59,13 +59,11 @@
                             </span>
                             {% if user.role == "TUTOR" %}
                                 <span class="d-block">
-                                    Student: {{ lesson.student.first_name }}
-                                    {{ lesson.student.last_name|slice:":1" }}.
+                                    Student: {{ lesson.student.public_name }}
                                 </span>
                             {% elif user.role == "PARENT" %}
                                 <span class="d-block">
-                                    Child: {{ lesson.student.first_name }}
-                                    {{ lesson.student.last_name|slice:":1" }}.
+                                    Child: {{ lesson.student.public_name }}
                                 </span>
                             {% else %}
                                 <span class="d-block">

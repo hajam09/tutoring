@@ -7,6 +7,10 @@
     <form method="post" class="col-lg-7">
         {% csrf_token %}
         {{ form.as_p }}
+        <p>
+            Read the <a href="{% url 'accounts:terms' %}">Terms</a> and
+            <a href="{% url 'accounts:privacy' %}">Privacy notice</a>.
+        </p>
         <button class="btn btn-primary" type="submit">Register</button>
     </form>
 {% endblock %}

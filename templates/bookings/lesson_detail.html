@@ -32,7 +32,7 @@
         <dt>Student</dt>
         <dd>
             {% if request.user.pk == lesson.tutor.user_id %}
-                {{ lesson.student.first_name }}
+                {{ lesson.student.public_name }}
             {% else %}
                 {{ lesson.student.get_full_name }}
             {% endif %}

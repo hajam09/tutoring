@@ -10,6 +10,8 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from tutors.storage import PrivateCertificateStorage
+
 
 def profile_picture_upload_to(instance, filename):
     extension = Path(filename).suffix.lower()
@@ -85,6 +87,7 @@ class User(AbstractUser, BaseModel):
     role = models.CharField(max_length=7, choices=Role.choices)
     picture = models.ImageField(
         upload_to=profile_picture_upload_to,
+        storage=PrivateCertificateStorage(),
         null=True,
         blank=True,
     )
@@ -105,6 +108,21 @@ class User(AbstractUser, BaseModel):
     @property
     def is_email_verified(self):
         return self.is_superuser or self.email_verified_at is not None
+
+    @property
+    def public_name(self):
+        first_name = self.first_name.strip()
+        if self.role == self.Role.STUDENT:
+            try:
+                if self.student_profile.is_minor:
+                    return first_name or "Student"
+            except StudentProfile.DoesNotExist:
+                return first_name or "Student"
+
+        last_initial = self.last_name.strip()[:1]
+        if first_name and last_initial:
+            return f"{first_name} {last_initial}."
+        return first_name or last_initial or "User"
 
 
 class StudentProfile(BaseModel):
@@ -233,6 +251,14 @@ class ParentLink(BaseModel):
         blank=True,
         related_name="consented_parent_links",
     )
+    consent_withdrawn_at = models.DateTimeField(null=True, blank=True)
+    consent_withdrawn_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="withdrawn_parent_consents",
+    )
     setup_email_sent_at = models.DateTimeField(null=True, blank=True)
     adult_consent_at = models.DateTimeField(null=True, blank=True)
     adult_lapse_notified_at = models.DateTimeField(null=True, blank=True)
@@ -244,6 +270,105 @@ class ParentLink(BaseModel):
                 condition=models.Q(status__in=("pending", "approved")),
                 name="unique_active_parent_link_per_student",
             )
+        ]
+
+
+class LegalAcceptance(models.Model):
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="legal_acceptances",
+    )
+    accepted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="legal_acceptances_given",
+    )
+    terms_version = models.CharField(max_length=32)
+    privacy_version = models.CharField(max_length=32)
+    accepted_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-accepted_at", "-pk")
+
+
+class DataExportAudit(models.Model):
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="data_export_audits",
+    )
+    requested_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="requested_data_exports",
+    )
+    safeguarding_data_flagged = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        permissions = [
+            ("review_dataexportaudit", "Can review data export flags"),
+        ]
+
+
+class DeletionRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", _("Pending")
+        APPROVED = "APPROVED", _("Approved")
+        REJECTED = "REJECTED", _("Rejected")
+
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="deletion_requests",
+    )
+    requested_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_deletion_requests",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    reviewed_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_deletion_requests",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        permissions = [
+            ("approve_deletionrequest", "Can approve data deletion requests"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user",),
+                condition=models.Q(status="PENDING"),
+                name="one_pending_data_deletion_per_user",
+            ),
         ]
 
 

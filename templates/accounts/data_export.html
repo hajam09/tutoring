@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Download personal data | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Download personal data</h1>
+    <p>
+        Exporting data for {{ exported_user.public_name }}. Confirm your password
+        to download a ZIP file containing the available account data and uploads.
+        Private reports are not included.
+    </p>
+    <form method="post" class="col-lg-7">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-primary" type="submit">Download data</button>
+    </form>
+{% endblock %}

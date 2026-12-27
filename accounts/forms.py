@@ -83,6 +83,9 @@ class ProfilePictureField(forms.ImageField):
 
 
 class RegistrationForm(forms.ModelForm):
+    accept_legal = forms.BooleanField(
+        label="I accept the current Terms and Privacy notice.",
+    )
     first_name = forms.CharField(max_length=150)
     last_name = forms.CharField(max_length=150)
     role = forms.ChoiceField(
@@ -107,7 +110,12 @@ class RegistrationForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for name, field in self.fields.items():
-            css_class = "form-select" if name == "role" else "form-control"
+            if name == "role":
+                css_class = "form-select"
+            elif isinstance(field.widget, forms.CheckboxInput):
+                css_class = "form-check-input"
+            else:
+                css_class = "form-control"
             field.widget.attrs["class"] = css_class
 
     def clean_email(self):
@@ -186,12 +194,16 @@ class ParentChildRegistrationForm(forms.Form):
     consent = forms.BooleanField(
         label="I confirm I am the child's parent or guardian and consent to this account."
     )
+    accept_child_legal = forms.BooleanField(
+        label="I accept the current Terms and Privacy notice for this child."
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs["class"] = "form-control"
         self.fields["consent"].widget.attrs["class"] = "form-check-input"
+        self.fields["accept_child_legal"].widget.attrs["class"] = "form-check-input"
 
     def clean_email(self):
         email = self.cleaned_data["email"].strip().lower()
@@ -212,7 +224,7 @@ class ParentChildRegistrationForm(forms.Form):
 
 
 class ProfileForm(forms.ModelForm):
-    picture = ProfilePictureField(required=False)
+    picture = ProfilePictureField(required=False, widget=forms.FileInput)
     clear_picture = forms.BooleanField(required=False)
 
     class Meta:
@@ -238,3 +250,37 @@ class UserChangeForm(DjangoUserChangeForm):
     class Meta(DjangoUserChangeForm.Meta):
         model = User
         fields = "__all__"
+
+
+class LegalAcceptanceForm(forms.Form):
+    accept_legal = forms.BooleanField(
+        label="I accept the current Terms and Privacy notice."
+    )
+
+
+class ReauthenticatedExportForm(forms.Form):
+    password = forms.CharField(
+        label="Confirm your password",
+        widget=forms.PasswordInput,
+    )
+    child_id = forms.IntegerField(required=False, widget=forms.HiddenInput)
+
+
+class ConfirmRequestForm(forms.Form):
+    confirm = forms.BooleanField(label="I confirm this request.")
+    subject_id = forms.IntegerField(required=False, widget=forms.HiddenInput)
+
+
+class DeletionReviewForm(forms.Form):
+    decision = forms.ChoiceField(
+        choices=(
+            ("APPROVED", "Approve and anonymise"),
+            ("REJECTED", "Reject"),
+        )
+    )
+    review_note = forms.CharField(
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    confirm = forms.BooleanField(label="I have reviewed this request.")

@@ -7,7 +7,8 @@
     <h1 class="mb-4">My profile</h1>
     <section class="mb-4" aria-label="Profile details">
         {% if user.picture %}
-            <img class="rounded-circle mb-3" src="{{ user.picture.url }}" alt="Profile picture"
+            <img class="rounded-circle mb-3"
+                 src="{% url 'accounts:profile_picture' user.pk %}" alt="Profile picture"
                  width="128" height="128">
         {% else %}
             <img class="rounded-circle mb-3" src="{% static 'images/default-avatar.svg' %}"
@@ -32,4 +33,13 @@
         {{ form.clear_picture.as_field_group }}
         <button class="btn btn-primary" type="submit">Save profile</button>
     </form>
+    <section class="mt-4" aria-label="Personal data controls">
+        <h2 class="h4">Your personal data</h2>
+        <p>
+            <a href="{% url 'accounts:export_data' %}">Download my data</a>
+        </p>
+        <p>
+            <a href="{% url 'accounts:request_deletion' %}">Request account deletion</a>
+        </p>
+    </section>
 {% endblock %}

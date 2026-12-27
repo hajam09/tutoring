@@ -60,8 +60,8 @@
                                 <div class="d-flex gap-3 align-items-start">
                                     {% if tutor.user.picture %}
                                         <img class="rounded-circle flex-shrink-0"
-                                             src="{{ tutor.user.picture.url }}"
-                                             alt="{{ tutor.user.first_name }}'s profile picture"
+                                             src="{% url 'accounts:profile_picture' tutor.user_id %}"
+                                             alt="{{ tutor.user.public_name }}'s profile picture"
                                              width="80"
                                              height="80">
                                     {% else %}
@@ -73,9 +73,7 @@
                                     {% endif %}
                                     <div>
                                         <h2 class="h4">
-                                            {{ tutor.user.first_name }}{% if tutor.user.last_name %}
-                                                {{ tutor.user.last_name|slice:":1" }}.
-                                            {% endif %}
+                                            {{ tutor.user.public_name }}
                                         </h2>
                                         <p>{{ tutor.summary }}</p>
                                     </div>

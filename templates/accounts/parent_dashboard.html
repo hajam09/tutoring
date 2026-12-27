@@ -22,8 +22,7 @@
             {% for link in pending_parent_links %}
                 <article class="border rounded p-3 mb-3">
                     <p>
-                        {{ link.student.get_full_name }}
-                        &mdash; {{ link.student.email }}
+                        {{ link.student.public_name }}
                     </p>
                     <form method="post"
                           action="{% url 'accounts:decide_parent_link' link.pk 'approved' %}"
@@ -50,7 +49,7 @@
                        href="{% url 'accounts:parent_child_detail' child.student_profile.uuid %}">
                         {% if child.picture %}
                             <img class="rounded-circle"
-                                 src="{{ child.picture.url }}"
+                                 src="{% url 'accounts:profile_picture' child.pk %}"
                                  alt="{{ child.get_full_name }}"
                                  width="64"
                                  height="64">

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
@@ -36,6 +37,7 @@ from .permissions import (
 )
 from .models import (
     PARENT_LINK_CODE_ALPHABET,
+    LegalAcceptance,
     ParentLinkLookupLimit,
     ParentLink,
     ParentProfile,
@@ -299,6 +301,7 @@ class RegistrationTests(TestCase):
             "email": "casey@example.com",
             "role": User.Role.STUDENT,
             "date_of_birth": "2000-01-01",
+            "accept_legal": "on",
             "password": "Quiet-Mountain-78-Cloud!",
             "password_confirmation": "Quiet-Mountain-78-Cloud!",
         }
@@ -329,6 +332,14 @@ class RegistrationTests(TestCase):
         user = User.objects.get(email="casey@example.com")
         self.assertIsNone(user.email_verified_at)
         self.assertIsNotNone(user.email_verification_sent_at)
+        self.assertTrue(
+            LegalAcceptance.objects.filter(
+                user=user,
+                accepted_by=user,
+                terms_version=settings.TERMS_VERSION,
+                privacy_version=settings.PRIVACY_NOTICE_VERSION,
+            ).exists()
+        )
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["casey@example.com"])
         self.assertRegex(
@@ -376,6 +387,16 @@ class RegistrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(User.objects.filter(email="casey@example.com").exists())
+
+    def test_registration_requires_legal_acceptance(self):
+        data = self.registration_data()
+        data.pop("accept_legal")
+
+        response = self.client.post(reverse("accounts:register"), data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(email="casey@example.com").exists())
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_student_registration_requires_date_of_birth(self):
         data = self.registration_data()
@@ -944,7 +965,10 @@ class ProfilePageTests(TestCase):
     def setUp(self):
         self.media_directory = TemporaryDirectory()
         self.addCleanup(self.media_directory.cleanup)
-        override = override_settings(MEDIA_ROOT=self.media_directory.name)
+        override = override_settings(
+            MEDIA_ROOT=self.media_directory.name,
+            PRIVATE_MEDIA_ROOT=self.media_directory.name,
+        )
         override.enable()
         self.addCleanup(override.disable)
         self.user = User.objects.create_user(
@@ -1186,6 +1210,16 @@ URL_ACCESS_TABLE = {
     "accounts:password_reset_complete": "public",
     "accounts:register": "public",
     "accounts:profile": "authenticated",
+    "accounts:profile_picture": "public",
+    "accounts:terms": "public",
+    "accounts:privacy": "public",
+    "accounts:accept_legal": "authenticated",
+    "accounts:child_legal_required": "authenticated",
+    "accounts:accept_child_legal": "parent_consent",
+    "accounts:export_data": "authenticated",
+    "accounts:request_deletion": "authenticated",
+    "accounts:review_deletion_request": "deletion_review",
+    "accounts:withdraw_child_consent": "parent_consent",
     "accounts:check_email": "public",
     "accounts:verify_email": "public",
     "accounts:resend_verification": "public",
@@ -1311,11 +1345,17 @@ class TableDrivenPermissionsTests(TestCase):
         for user_name in ("tutor", "student", "parent"):
             self.users[user_name].email_verified_at = timezone.now()
             self.users[user_name].save(update_fields=["email_verified_at"])
+        student_profile = self.users["student"].student_profile
+        today = timezone.localdate()
+        student_profile.date_of_birth = date(today.year - 10, today.month, today.day)
+        student_profile.save(update_fields=("date_of_birth",))
         ParentLink.objects.create(
             student=self.users["student"],
             parent=self.users["parent"],
             status=ParentLink.Status.APPROVED,
             decided_at=timezone.now(),
+            consent_given_at=timezone.now(),
+            consent_given_by=self.users["parent"],
         )
         self.education = Education.objects.create(
             tutor=self.users["tutor"].tutor_profile,
@@ -1373,6 +1413,16 @@ class TableDrivenPermissionsTests(TestCase):
                 "token": "invalid-token",
             },
             "accounts:verify_email": {"token": "tampered"},
+            "accounts:profile_picture": {
+                "user_id": self.users["student"].pk,
+            },
+            "accounts:withdraw_child_consent": {
+                "child_id": self.users["student"].pk,
+            },
+            "accounts:accept_child_legal": {
+                "child_id": self.users["student"].pk,
+            },
+            "accounts:review_deletion_request": {"request_id": 999999},
             "accounts:decide_parent_link": {
                 "link_id": 999999,
                 "decision": "approved",
@@ -1587,6 +1637,12 @@ class TableDrivenPermissionsTests(TestCase):
                         self.assertEqual(response.status_code, 200)
                     elif policy == "report_person":
                         self.assertEqual(response.status_code, 403)
+                    elif policy == "deletion_review":
+                        expected_status = 404 if user_kind == "admin" else 403
+                        self.assertEqual(response.status_code, expected_status)
+                    elif policy == "parent_consent":
+                        expected_status = 200 if user_kind == "parent" else 403
+                        self.assertEqual(response.status_code, expected_status)
                     elif policy in {"review_reports", "moderate_accounts"}:
                         expected_status = 200 if user_kind == "admin" else 403
                         self.assertEqual(response.status_code, expected_status)
@@ -1990,8 +2046,8 @@ class ParentLinkWorkflowTests(TestCase):
 
         self.client.force_login(self.parent)
         dashboard = self.client.get(reverse("accounts:parent_dashboard"))
-        self.assertContains(dashboard, self.student.get_full_name())
-        self.assertContains(dashboard, self.student.email)
+        self.assertContains(dashboard, self.student.public_name)
+        self.assertNotContains(dashboard, self.student.email)
         decision_url = reverse(
             "accounts:decide_parent_link",
             args=(link.pk, ParentLink.Status.APPROVED),
@@ -2161,6 +2217,7 @@ class ParentChildAccountTests(TestCase):
             "email": "casey@example.com",
             "date_of_birth": self.child_birth_date(10).isoformat(),
             "consent": "on",
+            "accept_child_legal": "on",
         }
         data.update(overrides)
         return data
@@ -2184,6 +2241,9 @@ class ParentChildAccountTests(TestCase):
         self.assertEqual(profile.date_of_birth, self.child_birth_date(10))
         self.assertEqual(link.status, ParentLink.Status.APPROVED)
         self.assertEqual(link.consent_given_by, self.parent)
+        acceptance = LegalAcceptance.objects.get(user=child)
+        self.assertEqual(acceptance.accepted_by, self.parent)
+        self.assertEqual(acceptance.terms_version, settings.TERMS_VERSION)
         self.assertIsNotNone(link.consent_given_at)
         self.assertEqual(link.decided_at, link.consent_given_at)
         self.assertEqual(link.setup_email_sent_at, link.consent_given_at)
@@ -2227,6 +2287,7 @@ class ParentChildAccountTests(TestCase):
     def test_missing_consent_age_limit_and_duplicate_email_are_rejected(self):
         cases = (
             self.registration_data(consent=""),
+            self.registration_data(accept_child_legal=""),
             self.registration_data(
                 email="thirteen@example.com",
                 date_of_birth=self.child_birth_date(13).isoformat(),
@@ -2346,7 +2407,10 @@ class ParentDashboardChildrenTests(TestCase):
 
         self.assertContains(response, minor.get_full_name())
         self.assertContains(response, "Minor")
-        self.assertContains(response, minor.picture.url)
+        self.assertContains(
+            response,
+            reverse("accounts:profile_picture", args=(minor.pk,)),
+        )
         self.assertContains(response, str(minor.student_profile.uuid))
 
         adult, _ = self.create_child(

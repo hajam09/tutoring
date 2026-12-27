@@ -15,7 +15,7 @@
                     {% for child in children %}
                         <option value="{{ child.pk }}"
                                 {% if selected_child.pk == child.pk %}selected{% endif %}>
-                            {{ child.first_name }} {{ child.last_name|slice:":1" }}.
+                            {{ child.public_name }}
                         </option>
                     {% endfor %}
                 </select>
@@ -42,13 +42,11 @@
                         </p>
                         {% if user.role == "TUTOR" %}
                             <p class="mb-1">
-                                Student: {{ lesson.student.first_name }}
-                                {{ lesson.student.last_name|slice:":1" }}.
+                                Student: {{ lesson.student.public_name }}
                             </p>
                         {% elif user.role == "PARENT" or lesson.is_admin_view %}
                             <p class="mb-1">
-                                Student: {{ lesson.student.first_name }}
-                                {{ lesson.student.last_name|slice:":1" }}.
+                                Student: {{ lesson.student.public_name }}
                             </p>
                         {% endif %}
                         <p class="mb-1">Amount: £{{ lesson.amount|floatformat:2 }}</p>

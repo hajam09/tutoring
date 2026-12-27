@@ -17,7 +17,11 @@
                         <p class="small text-body-secondary">
                             Report #{{ report.pk }} ·
                             {{ report.created_at|date:"j F Y H:i" }} ·
-                            Reported by {{ report.reporter.get_full_name|default:report.reporter.email }}
+                            {% if report.reporter %}
+                                Reported by {{ report.reporter.public_name }}
+                            {% else %}
+                                Reporter anonymised
+                            {% endif %}
                         </p>
                         <p><strong>Target:</strong> {{ report.target_content_type.name }} #{{ report.target_object_id }}</p>
                         <div>{{ report.details|linebreaksbr }}</div>

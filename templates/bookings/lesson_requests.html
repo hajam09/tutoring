@@ -9,11 +9,11 @@
             {% for lesson in lessons %}
                 <article class="list-group-item">
                     <h2 class="h5">
-                        {{ lesson.student.first_name }}
+                        {{ lesson.student.public_name }}
                         — {{ lesson.student_age_group }}
                     </h2>
                     {% if lesson.booked_by.role == "PARENT" %}
-                        <p>Booked by {{ lesson.booked_by.get_full_name }}</p>
+                        <p>Booked by {{ lesson.booked_by.public_name }}</p>
                     {% endif %}
                     <p>
                         {{ lesson.subject.name }} — {{ lesson.get_level_display }}

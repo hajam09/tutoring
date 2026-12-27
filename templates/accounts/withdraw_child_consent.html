@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}Withdraw parental consent | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Withdraw parental consent</h1>
+    <p>
+        Withdrawing consent will deactivate {{ child.public_name }}'s account
+        and cancel their future lessons.
+    </p>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-danger" type="submit">Withdraw consent</button>
+    </form>
+{% endblock %}

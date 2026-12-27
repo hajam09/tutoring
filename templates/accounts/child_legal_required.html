@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}Ask your parent or guardian | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Ask your parent or guardian</h1>
+    <p>
+        The Terms or Privacy notice has changed. Ask your parent or guardian to
+        review and accept the current notices for your account.
+    </p>
+    <a href="{% url 'accounts:logout' %}">Log out</a>
+{% endblock %}

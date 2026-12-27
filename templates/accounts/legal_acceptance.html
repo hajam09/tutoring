@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}Review current terms | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Review the current notices</h1>
+    <p>These notices have changed. Read the current versions before continuing.</p>
+    <ul>
+        <li><a href="{% url 'accounts:terms' %}">Terms version {{ terms_version }}</a></li>
+        <li>
+            <a href="{% url 'accounts:privacy' %}">
+                Privacy notice version {{ privacy_version }}
+            </a>
+        </li>
+    </ul>
+    <form method="post" class="col-lg-7">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-primary" type="submit">Accept and continue</button>
+    </form>
+{% endblock %}

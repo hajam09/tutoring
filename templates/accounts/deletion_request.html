@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Request data deletion | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Request account deletion</h1>
+    <p>
+        This asks staff to review deletion for {{ subject.public_name }}.
+        If approved, the account will be deactivated, future lessons cancelled,
+        uploads removed and personal fields anonymised. Some records may be kept
+        for payment, safeguarding and audit purposes.
+    </p>
+    <form method="post" class="col-lg-7">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button class="btn btn-danger" type="submit">Submit deletion request</button>
+    </form>
+{% endblock %}

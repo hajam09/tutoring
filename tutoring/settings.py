@@ -58,10 +58,26 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "accounts.middleware.PrivatePageCacheControlMiddleware",
     "django.contrib.auth.middleware.LoginRequiredMiddleware",
+    "accounts.middleware.CurrentLegalAcceptanceMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "redact_sensitive_data": {
+            "()": "accounts.logging.RedactSensitiveDataFilter",
+        },
+    },
+    "loggers": {
+        "django.server": {"filters": ["redact_sensitive_data"]},
+        "django.request": {"filters": ["redact_sensitive_data"]},
+    },
+}
 
 ROOT_URLCONF = "tutoring.urls"
 
@@ -116,6 +132,9 @@ USE_I18N = True
 
 USE_TZ = True
 LESSON_NOTICE_PERIOD_HOURS = 24
+TERMS_VERSION = "placeholder-1"
+PRIVACY_NOTICE_VERSION = "placeholder-1"
+REQUIRE_CURRENT_LEGAL_ACCEPTANCE = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
@@ -132,4 +151,11 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:dashboard"
 
 if DEBUG:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    EMAIL_BACKEND = "accounts.email_backend.RedactedConsoleEmailBackend"
+else:
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31_536_000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True

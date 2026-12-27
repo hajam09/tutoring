@@ -20,7 +20,7 @@
                 <h2 id="profile-preview-heading">Preview</h2>
                 {% if request.user.picture %}
                     <img class="rounded-circle mb-3"
-                         src="{{ request.user.picture.url }}"
+                         src="{% url 'accounts:profile_picture' request.user.pk %}"
                          alt="Tutor profile picture"
                          width="128"
                          height="128">
@@ -32,9 +32,7 @@
                          height="128">
                 {% endif %}
                 <h3>
-                    {{ request.user.first_name }}{% if request.user.last_name %}
-                        {{ request.user.last_name|slice:":1" }}.
-                    {% endif %}
+                    {{ request.user.public_name }}
                 </h3>
                 <p>{{ profile.summary }}</p>
                 <p>{{ profile.about|linebreaksbr }}</p>

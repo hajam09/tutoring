@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}{{ notice_type }} | Tutoring{% endblock %}
+
+{% block content %}
+    <article class="col-lg-8">
+        <h1>{{ notice_type }}</h1>
+        <p>Version {{ version }}</p>
+        <section class="border rounded p-3" aria-labelledby="placeholder-heading">
+            <h2 id="placeholder-heading">{{ placeholder_heading }}</h2>
+            <p>{{ placeholder_text }}</p>
+            <p>
+                This page is a placeholder only. It is not the final terms or
+                privacy wording.
+            </p>
+        </section>
+    </article>
+{% endblock %}
