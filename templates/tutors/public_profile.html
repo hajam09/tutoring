@@ -28,6 +28,14 @@
                href="{% url 'bookings:request_lesson' profile.public_id %}">
                 Request lesson
             </a>
+            {% if user.is_authenticated and user.pk != profile.user_id %}
+                {% if user.role == "STUDENT" or user.role == "PARENT" %}
+                    <a class="btn btn-outline-primary mt-2"
+                       href="{% url 'community:start_tutor_conversation' profile.public_id %}">
+                        Message this tutor
+                    </a>
+                {% endif %}
+            {% endif %}
             <a class="btn btn-outline-primary mt-2"
                href="{% url 'community:tutor_questions' profile.public_id %}">
                 Questions and answers

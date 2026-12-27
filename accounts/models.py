@@ -93,6 +93,7 @@ class User(AbstractUser, BaseModel):
     )
     email_verified_at = models.DateTimeField(null=True, blank=True)
     email_verification_sent_at = models.DateTimeField(null=True, blank=True)
+    email_notifications_enabled = models.BooleanField(default=True)
     is_suspended = models.BooleanField(default=False)
 
     USERNAME_FIELD = "email"

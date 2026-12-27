@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
@@ -37,6 +38,23 @@ ALLOWED_HOSTS = [
     for host in os.environ.get("ALLOWED_HOSTS", "").split(",")
     if host.strip()
 ]
+SITE_URL = os.environ.get("SITE_URL", "http://localhost:8000").rstrip("/")
+try:
+    site_url_parts = urlsplit(SITE_URL)
+except ValueError as error:
+    raise ImproperlyConfigured("SITE_URL must be a valid absolute URL.") from error
+if (
+    site_url_parts.scheme not in {"http", "https"}
+    or not site_url_parts.netloc
+    or site_url_parts.username
+    or site_url_parts.password
+    or site_url_parts.path
+    or site_url_parts.query
+    or site_url_parts.fragment
+):
+    raise ImproperlyConfigured(
+        "SITE_URL must be an absolute HTTP or HTTPS origin without a path."
+    )
 STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "").strip()
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
 if STRIPE_SECRET_KEY.startswith(("sk_live_", "rk_live_")):
@@ -60,6 +78,7 @@ INSTALLED_APPS = [
     "bookings.apps.BookingsConfig",
     "payments.apps.PaymentsConfig",
     "community.apps.CommunityConfig",
+    "notifications.apps.NotificationsConfig",
 ]
 
 MIDDLEWARE = [

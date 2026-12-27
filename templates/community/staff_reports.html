@@ -52,6 +52,11 @@
                                         Suspend account
                                     </a>
                                 {% endif %}
+                            {% elif report.target_content_type.model == "message" %}
+                                <a class="btn btn-outline-primary btn-sm"
+                                   href="{% url 'community:reported_conversation' report.pk %}">
+                                    Open reported conversation (access logged)
+                                </a>
                             {% endif %}
                             <a class="btn btn-outline-secondary btn-sm"
                                href="{% url 'admin:community_report_change' report.pk %}">

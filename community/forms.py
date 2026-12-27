@@ -137,6 +137,27 @@ class CommentForm(forms.Form):
         return body
 
 
+class MessageForm(forms.Form):
+    body = forms.CharField(
+        max_length=2000,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 4}),
+        help_text="Messages are visible to the student's parent while the student is under 18. Do not include email addresses, phone numbers or links.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["body"].widget.attrs["class"] = "form-control"
+
+    def clean_body(self):
+        body = self.cleaned_data["body"]
+        try:
+            validate_public_tutor_text(body)
+        except ValidationError as error:
+            raise forms.ValidationError(error.messages) from error
+        return body
+
+
 class ReportForm(forms.Form):
     category = forms.ChoiceField(choices=Report.Category.choices)
     details = forms.CharField(

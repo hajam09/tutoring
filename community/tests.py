@@ -32,6 +32,7 @@ from .models import (
     SubmissionRateLimit,
     TutorQuestion,
 )
+from notifications.models import Notification
 from .services import (
     CONTACT_LIMIT_PER_HOUR,
     QUESTION_LIMIT_PER_HOUR,
@@ -130,17 +131,18 @@ class ContactEnquiryTests(CommunityFixtureMixin, TestCase):
         self.assertContains(response, "not for emergencies or safeguarding reports")
         self.assertContains(response, "call 999")
         self.assertContains(response, 'name="website"')
-        response = self.client.post(
-            url,
-            {
-                "name": "Alex Example",
-                "email": "Alex@example.com",
-                "subject": "A question",
-                "message": "Please contact me about tutoring.",
-                "website": "",
-            },
-            REMOTE_ADDR="192.0.2.10",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url,
+                {
+                    "name": "Alex Example",
+                    "email": "Alex@example.com",
+                    "subject": "A question",
+                    "message": "Please contact me about tutoring.",
+                    "website": "",
+                },
+                REMOTE_ADDR="192.0.2.10",
+            )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Your enquiry has been received.")
         enquiry = ContactEnquiry.objects.get()
@@ -149,7 +151,14 @@ class ContactEnquiryTests(CommunityFixtureMixin, TestCase):
         self.assertEqual(enquiry.message, "Please contact me about tutoring.")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.staff.email])
-        self.assertIn(enquiry.message, mail.outbox[0].body)
+        self.assertIn("/notifications/", mail.outbox[0].body)
+        self.assertNotIn(enquiry.message, mail.outbox[0].body)
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.staff,
+                type=Notification.Type.CONTACT_ENQUIRY,
+            ).exists()
+        )
 
     def test_honeypot_discards_submission_without_storing_or_emailing(self):
         response = self.client.post(
@@ -177,20 +186,21 @@ class ContactEnquiryTests(CommunityFixtureMixin, TestCase):
             "message": "Please contact me.",
             "website": "",
         }
-        for _ in range(CONTACT_LIMIT_PER_HOUR):
-            response = self.client.post(
+        with self.captureOnCommitCallbacks(execute=True):
+            for _ in range(CONTACT_LIMIT_PER_HOUR):
+                response = self.client.post(
+                    url,
+                    payload,
+                    REMOTE_ADDR="192.0.2.12",
+                )
+                self.assertEqual(response.status_code, 200)
+
+            other_client = self.client_class()
+            limited = other_client.post(
                 url,
                 payload,
                 REMOTE_ADDR="192.0.2.12",
             )
-            self.assertEqual(response.status_code, 200)
-
-        other_client = self.client_class()
-        limited = other_client.post(
-            url,
-            payload,
-            REMOTE_ADDR="192.0.2.12",
-        )
         self.assertEqual(limited.status_code, 429)
         self.assertEqual(ContactEnquiry.objects.count(), CONTACT_LIMIT_PER_HOUR)
         self.assertEqual(len(mail.outbox), CONTACT_LIMIT_PER_HOUR)
@@ -1365,7 +1375,7 @@ class ReportSubmissionTests(CommunityFixtureMixin, TestCase):
         self.assertEqual(report.target, self.tutor)
         self.assertEqual(report.category, Report.Category.SAFEGUARDING)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn(str(report.pk), mail.outbox[0].body)
+        self.assertIn("/notifications/", mail.outbox[0].body)
         self.assertNotIn(report.details, mail.outbox[0].body)
 
         self.create_lesson()
@@ -1610,10 +1620,10 @@ class ModerationTests(CommunityFixtureMixin, TestCase):
         self.assertEqual(booked_for_child.cancellation_reason, SYSTEM_CANCELLATION_REASON)
         self.assertEqual(pending.status, RescheduleRequest.Status.CANCELLED)
         self.assertEqual(unaffected.status, Lesson.Status.CONFIRMED)
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox), 2)
         self.assertCountEqual(
-            mail.outbox[0].to,
-            [self.tutor_user.email, parent.email, child.email],
+            [message.to[0] for message in mail.outbox],
+            [self.tutor_user.email, child.email],
         )
         self.assertEqual(
             self.client.get(reverse("accounts:dashboard")).status_code,

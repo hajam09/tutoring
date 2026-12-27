@@ -16,6 +16,8 @@ from bookings.models import Lesson
 from community.models import (
     CommunityComment,
     ContactEnquiry,
+    Conversation,
+    Message,
     Reaction,
     Report,
     Review,
@@ -30,6 +32,7 @@ from tutors.models import (
     TutorQualification,
 )
 from payments.models import PaymentEntry
+from notifications.models import Notification
 
 from .models import (
     DataExportAudit,
@@ -142,6 +145,7 @@ def _user_export(user):
             "email_verified_at": _serializable(user.email_verified_at),
             "date_joined": _serializable(user.date_joined),
             "created_at": _serializable(user.created_at),
+            "email_notifications_enabled": user.email_notifications_enabled,
         },
         "parent_links": [],
         "lessons": [],
@@ -151,6 +155,8 @@ def _user_export(user):
         "reactions": [],
         "legal_acceptances": [],
         "contact_enquiries": [],
+        "notifications": [],
+        "conversations": [],
         "uploads": [],
     }
     if hasattr(user, "student_profile"):
@@ -323,6 +329,66 @@ def _user_export(user):
                 "terms_version": acceptance.terms_version,
                 "privacy_version": acceptance.privacy_version,
                 "accepted_at": _serializable(acceptance.accepted_at),
+            }
+        )
+
+    for notification in Notification.objects.filter(
+        recipient=user,
+    ).order_by("-created_at", "-pk"):
+        data["notifications"].append(
+            {
+                "type": notification.type,
+                "safe_link": notification.safe_link,
+                "created_at": _serializable(notification.created_at),
+                "read_at": _serializable(notification.read_at),
+            }
+        )
+
+    conversations = (
+        Conversation.objects.filter(
+            Q(student=user)
+            | Q(tutor__user=user)
+            | Q(messages__sender=user)
+        )
+        .select_related("student", "tutor__user")
+        .prefetch_related(
+            Prefetch(
+                "messages",
+                queryset=Message.objects.select_related("sender").order_by(
+                    "created_at",
+                    "pk",
+                ),
+            )
+        )
+        .distinct()
+        .order_by("-updated_at", "-pk")
+    )
+    for conversation in conversations:
+        conversation_messages = list(conversation.messages.all())
+        if user.role == User.Role.PARENT:
+            conversation_messages = [
+                message
+                for message in conversation_messages
+                if message.sender_id == user.pk
+            ]
+        data["conversations"].append(
+            {
+                "tutor": conversation.tutor.user.public_name,
+                "student": conversation.student.public_name,
+                "messages": [
+                    {
+                        "sender_role": (
+                            message.sender.role
+                            if message.sender_id
+                            else "FORMER_USER"
+                        ),
+                        "sent_by_user": message.sender_id == user.pk,
+                        "body": message.body,
+                        "removed": message.removed,
+                        "created_at": _serializable(message.created_at),
+                    }
+                    for message in conversation_messages
+                ],
             }
         )
 
@@ -514,6 +580,13 @@ def _anonymize_user(user):
     ).update(consent_given_by=None, consent_withdrawn_by=None, updated_at=now)
     Report.objects.filter(reporter=user).update(reporter=None)
     Report.objects.filter(handled_by=user).update(handled_by=None)
+    Notification.objects.filter(recipient=user).delete()
+    Message.objects.filter(sender=user).update(
+        sender=None,
+        body="",
+        removed=True,
+        updated_at=now,
+    )
     ContactEnquiry.objects.filter(email__iexact=user.email).delete()
     LegalAcceptance.objects.filter(Q(user=user) | Q(accepted_by=user)).update(
         user=None,

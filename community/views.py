@@ -1,8 +1,10 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required, login_required
 from django.contrib.auth.views import redirect_to_login
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,11 +18,13 @@ from accounts.permissions import (
     interaction_required,
 )
 from accounts.models import User
+from accounts.services import get_approved_children
 from tutors.models import TutorProfile
 
 from .forms import (
     CommentForm,
     ContactEnquiryForm,
+    MessageForm,
     ModerationActionForm,
     ReportForm,
     ReviewForm,
@@ -29,9 +33,9 @@ from .forms import (
 )
 from .services import (
     CONTACT_LIMIT_PER_HOUR,
-    ContactEmailError,
     ContactSubmissionError,
     CommentActionError,
+    MessagingError,
     ModerationActionError,
     ReactionError,
     ReportSubmissionError,
@@ -39,6 +43,7 @@ from .services import (
     TutorQuestionError,
     answer_tutor_question,
     consume_submission_rate_limit,
+    conversation_visible_to_user,
     comment_can_be_reported,
     create_comment,
     create_review,
@@ -46,18 +51,30 @@ from .services import (
     delete_review,
     delete_comment,
     edit_review,
+    get_or_create_conversation,
     hide_tutor_profile,
     may_review_tutor,
     question_visible_to_user,
     report_target_is_allowed,
     restore_account,
     staff_report_queryset,
+    send_message,
     submit_contact_enquiry,
     submit_report,
     suspend_account,
     toggle_reaction,
+    tutor_can_start_conversation,
 )
-from .models import CommunityComment, Reaction, Review, TutorQuestion
+from .models import (
+    CommunityComment,
+    Conversation,
+    Message,
+    Reaction,
+    Report,
+    Review,
+    StaffConversationAccessAudit,
+    TutorQuestion,
+)
 
 
 def _require_staff_permission(user, permission):
@@ -102,12 +119,6 @@ def contact_us(request):
                 )
             except ContactSubmissionError as error:
                 form.add_error(None, str(error))
-            except ContactEmailError as error:
-                return render(
-                    request,
-                    "community/contact_submitted.html",
-                    {"notification_error": str(error)},
-                )
             else:
                 return render(request, "community/contact_submitted.html")
     return render(request, "community/contact_us.html", {"form": form})
@@ -766,6 +777,287 @@ def report_person(request, user_id):
         request,
         "community/report_form.html",
         {"form": form, "target_name": target_user.get_full_name()},
+    )
+
+
+@login_required
+def messages_list(request):
+    if (
+        not request.user.is_active
+        or request.user.is_suspended
+        or not can_interact(request.user)
+    ):
+        raise Http404
+
+    conversations = Conversation.objects.select_related(
+        "tutor__user",
+        "student__student_profile",
+    )
+    if request.user.role == User.Role.TUTOR:
+        conversations = conversations.filter(tutor__user=request.user)
+    elif request.user.role == User.Role.STUDENT:
+        conversations = conversations.filter(student=request.user)
+    elif request.user.role == User.Role.PARENT:
+        conversations = conversations.filter(
+            student__in=get_approved_children(request.user),
+        )
+    else:
+        conversations = conversations.none()
+    conversations = conversations.prefetch_related(
+        Prefetch(
+            "messages",
+            queryset=Message.objects.select_related("sender").order_by(
+                "-created_at",
+                "-pk",
+            )[:1],
+            to_attr="latest_messages",
+        )
+    )
+    return render(
+        request,
+        "community/messages.html",
+        {"conversations": conversations},
+    )
+
+
+def _render_conversation(request, conversation, *, staff_report=None, form=None):
+    conversation_messages = (
+        Message.objects.filter(conversation=conversation)
+        .select_related("sender")
+        .order_by("created_at", "pk")
+    )
+    response = render(
+        request,
+        "community/conversation.html",
+        {
+            "conversation": conversation,
+            "conversation_messages": conversation_messages,
+            "student_is_minor": conversation.student.student_profile.is_minor,
+            "staff_report": staff_report,
+            "can_send": staff_report is None,
+            "form": form,
+        },
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def conversation_detail(request, conversation_id):
+    conversation = get_object_or_404(
+        Conversation.objects.select_related(
+            "tutor__user",
+            "student__student_profile",
+        ),
+        pk=conversation_id,
+    )
+    if not conversation_visible_to_user(conversation, request.user):
+        raise Http404
+
+    form = MessageForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            send_message(
+                conversation_id=conversation.pk,
+                sender=request.user,
+                body=form.cleaned_data["body"],
+            )
+        except MessagingError as error:
+            form.add_error(None, str(error))
+        else:
+            return redirect("community:conversation", conversation.pk)
+    return _render_conversation(request, conversation, form=form)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def start_tutor_conversation(request, public_id):
+    tutor = get_object_or_404(
+        TutorProfile.objects.publicly_visible().select_related("user"),
+        public_id=public_id,
+    )
+    if request.user.role == User.Role.STUDENT:
+        student = request.user
+        children = None
+    elif request.user.role == User.Role.PARENT:
+        children = get_approved_children(request.user).order_by("first_name", "pk")
+        student = None
+        if not children.exists():
+            raise Http404
+    else:
+        raise Http404
+    if not request.user.is_active or request.user.is_suspended:
+        raise Http404
+
+    form = MessageForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and student is None:
+        child_id = request.POST.get("student_id", "")
+        if child_id.isdigit():
+            student = children.filter(pk=int(child_id)).first()
+        if student is None:
+            form.add_error(None, "Choose a child you currently have access to.")
+    if student is not None:
+        existing = Conversation.objects.filter(
+            tutor=tutor,
+            student=student,
+        ).first()
+        if existing is not None:
+            if conversation_visible_to_user(existing, request.user):
+                return redirect("community:conversation", existing.pk)
+            raise Http404
+        if not can_interact(request.user):
+            raise InteractionPermissionDenied
+    if request.method == "POST" and form.is_valid() and student is not None:
+        try:
+            with transaction.atomic():
+                conversation = get_or_create_conversation(
+                    tutor=tutor,
+                    student=student,
+                    actor=request.user,
+                )
+                send_message(
+                    conversation_id=conversation.pk,
+                    sender=request.user,
+                    body=form.cleaned_data["body"],
+                )
+        except MessagingError as error:
+            form.add_error(None, str(error))
+        else:
+            return redirect("community:conversation", conversation.pk)
+
+    response = render(
+        request,
+        "community/start_conversation.html",
+        {
+            "tutor": tutor,
+            "student": student,
+            "children": children,
+            "form": form,
+        },
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def start_student_conversation(request, student_id):
+    if request.user.role != User.Role.TUTOR:
+        raise Http404
+    if not request.user.is_active or request.user.is_suspended:
+        raise Http404
+    if not can_interact(request.user):
+        raise InteractionPermissionDenied
+    tutor = get_object_or_404(TutorProfile, user=request.user)
+    student = get_object_or_404(
+        User.objects.filter(role=User.Role.STUDENT).select_related(
+            "student_profile",
+        ),
+        pk=student_id,
+    )
+    existing = Conversation.objects.filter(tutor=tutor, student=student).first()
+    if existing is not None:
+        if conversation_visible_to_user(existing, request.user):
+            return redirect("community:conversation", existing.pk)
+        raise Http404
+    if not tutor_can_start_conversation(tutor, student):
+        raise Http404
+
+    form = MessageForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                conversation = get_or_create_conversation(
+                    tutor=tutor,
+                    student=student,
+                    actor=request.user,
+                )
+                send_message(
+                    conversation_id=conversation.pk,
+                    sender=request.user,
+                    body=form.cleaned_data["body"],
+                )
+        except MessagingError as error:
+            form.add_error(None, str(error))
+        else:
+            return redirect("community:conversation", conversation.pk)
+
+    response = render(
+        request,
+        "community/start_conversation.html",
+        {"tutor": tutor, "student": student, "form": form},
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def report_message(request, message_id):
+    message = get_object_or_404(
+        Message.objects.select_related(
+            "sender",
+            "conversation__tutor__user",
+            "conversation__student__student_profile",
+        ),
+        pk=message_id,
+        removed=False,
+    )
+    if not conversation_visible_to_user(message.conversation, request.user):
+        raise Http404
+    form = ReportForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            submit_report(
+                reporter=request.user,
+                target=message,
+                category=form.cleaned_data["category"],
+                details=form.cleaned_data["details"],
+            )
+        except ReportSubmissionError as error:
+            form.add_error(None, str(error))
+        else:
+            return render(request, "community/report_submitted.html")
+    return render(
+        request,
+        "community/report_form.html",
+        {
+            "form": form,
+            "target_name": (
+                message.sender.public_name
+                if message.sender_id
+                else "message"
+            ),
+        },
+    )
+
+
+@login_required
+def reported_conversation(request, report_id):
+    _require_staff_permission(request.user, "community.review_reports")
+    message_type = ContentType.objects.get_for_model(Message)
+    report = get_object_or_404(
+        Report.objects.select_related("target_content_type"),
+        pk=report_id,
+        target_content_type=message_type,
+    )
+    message = get_object_or_404(
+        Message.objects.select_related(
+            "conversation__tutor__user",
+            "conversation__student__student_profile",
+        ),
+        pk=report.target_object_id,
+    )
+    StaffConversationAccessAudit.objects.create(
+        actor=request.user,
+        report=report,
+        conversation=message.conversation,
+    )
+    return _render_conversation(
+        request,
+        message.conversation,
+        staff_report=report,
     )
 
 

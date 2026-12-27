@@ -1,12 +1,10 @@
 import hashlib
 import hmac
-import smtplib
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
-from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
@@ -22,21 +20,27 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.services import get_approved_children
 from accounts.permissions import can_interact
+from accounts.models import ParentLink
 from bookings.models import Lesson
 from tutors.models import Subject, TutorProfile, validate_public_tutor_text
+from tutors.services import has_valid_badge
 
 from .models import (
     ContactEnquiry,
     CommunityComment,
+    Conversation,
+    Message,
     ModerationAuditEntry,
     Reaction,
     Report,
     Review,
     SubmissionRateLimit,
+    StaffConversationAccessAudit,
     TutorQuestion,
 )
 
@@ -45,6 +49,7 @@ REPORT_LIMIT_PER_HOUR = 5
 REPORT_WINDOW = timedelta(hours=1)
 CONTACT_LIMIT_PER_HOUR = 5
 QUESTION_LIMIT_PER_HOUR = 5
+MESSAGE_LIMIT_PER_HOUR = 20
 
 
 class ReportSubmissionError(Exception):
@@ -59,16 +64,193 @@ class ContactSubmissionError(Exception):
     pass
 
 
-class ContactEmailError(Exception):
-    pass
-
-
 class TutorQuestionError(Exception):
     pass
 
 
 class ReviewActionError(Exception):
     pass
+
+
+class MessagingError(Exception):
+    pass
+
+
+def conversation_visible_to_user(conversation, user):
+    if (
+        not user.is_authenticated
+        or not user.is_active
+        or user.is_suspended
+        or not can_interact(user)
+        or not _can_post(conversation.student)
+    ):
+        return False
+    if user.role == User.Role.TUTOR:
+        return conversation.tutor.user_id == user.pk
+    if user.role == User.Role.STUDENT:
+        return conversation.student_id == user.pk
+    return (
+        user.role == User.Role.PARENT
+        and get_approved_children(user)
+        .filter(pk=conversation.student_id)
+        .exists()
+    )
+
+
+def tutor_can_start_conversation(tutor, student):
+    return (
+        _can_post(student)
+        and can_interact(student)
+        and Lesson.objects.filter(
+            tutor=tutor,
+            student=student,
+            status__in=(Lesson.Status.CONFIRMED, Lesson.Status.COMPLETED),
+        )
+        .exists()
+    )
+
+
+def get_or_create_conversation(*, tutor, student, actor):
+    if (
+        student.role != User.Role.STUDENT
+        or tutor.user.role != User.Role.TUTOR
+        or not _can_post(actor)
+        or not _can_post(student)
+    ):
+        raise MessagingError("You cannot start a conversation at this time.")
+    if not can_interact(student):
+        raise MessagingError("This student cannot use messaging right now.")
+
+    existing = Conversation.objects.filter(
+        tutor=tutor,
+        student=student,
+    ).first()
+    if (
+        existing is None
+        and actor.role in {User.Role.STUDENT, User.Role.PARENT}
+        and not TutorProfile.objects.publicly_visible().filter(pk=tutor.pk).exists()
+    ):
+        raise MessagingError("This tutor is not available for new conversations.")
+    if actor.role == User.Role.TUTOR:
+        if tutor.user_id != actor.pk:
+            raise MessagingError("You cannot start this conversation.")
+        if existing is None and not tutor_can_start_conversation(tutor, student):
+            raise MessagingError(
+                "Tutors can start conversations only with students from a confirmed or completed lesson."
+            )
+    elif actor.role == User.Role.STUDENT:
+        if student.pk != actor.pk:
+            raise MessagingError("You cannot start this conversation.")
+    elif actor.role == User.Role.PARENT:
+        if not get_approved_children(actor).filter(pk=student.pk).exists():
+            raise MessagingError("You do not currently have access to this student.")
+    else:
+        raise MessagingError("You cannot start this conversation.")
+
+    conversation, _ = Conversation.objects.get_or_create(
+        tutor=tutor,
+        student=student,
+    )
+    return conversation
+
+
+def _message_notification_recipients(conversation, sender):
+    recipients = [conversation.tutor.user, conversation.student]
+    parent_candidates = User.objects.filter(
+        child_links__student=conversation.student,
+        child_links__status=ParentLink.Status.APPROVED,
+        role=User.Role.PARENT,
+        is_active=True,
+        email_verified_at__isnull=False,
+    ).distinct()
+    for parent in parent_candidates:
+        if get_approved_children(parent).filter(
+            pk=conversation.student_id,
+        ).exists():
+            recipients.append(parent)
+    return list(
+        {
+            recipient.pk: recipient
+            for recipient in recipients
+            if recipient.pk != sender.pk
+        }.values()
+    )
+
+
+def send_message(*, conversation_id, sender, body):
+    body = (body or "").strip()
+    if not body or len(body) > 2000:
+        raise MessagingError("Messages must contain up to 2000 characters.")
+    try:
+        validate_public_tutor_text(body)
+    except ValidationError as error:
+        raise MessagingError(
+            "Do not include email addresses, phone numbers or links."
+        ) from error
+
+    with transaction.atomic():
+        conversation = (
+            Conversation.objects.select_for_update()
+            .select_related(
+                "tutor__user",
+                "student__student_profile",
+            )
+            .filter(pk=conversation_id)
+            .first()
+        )
+        if conversation is None:
+            raise MessagingError("Conversation not found.")
+        sender = User.objects.select_for_update().filter(pk=sender.pk).first()
+        if (
+            sender is None
+            or not conversation_visible_to_user(conversation, sender)
+            or not _can_post(sender)
+            or not _can_post(conversation.tutor.user)
+            or not _can_post(conversation.student)
+            or not can_interact(conversation.student)
+        ):
+            raise MessagingError("You cannot send messages in this conversation.")
+
+        if (
+            conversation.student.student_profile.is_minor
+            and not (
+                has_valid_badge(conversation.tutor, "ENHANCED_DBS")
+                and has_valid_badge(conversation.tutor, "IDENTITY")
+            )
+        ):
+            raise MessagingError(
+                "Messaging with a student under 18 requires current tutor checks."
+            )
+
+        if not consume_submission_rate_limit(
+            scope="message_sender",
+            key=str(sender.pk),
+            limit=MESSAGE_LIMIT_PER_HOUR,
+        ):
+            raise MessagingError(
+                "You have reached the message limit. Please try again later."
+            )
+
+        message = Message.objects.create(
+            conversation=conversation,
+            sender=sender,
+            body=body,
+        )
+        conversation.save(update_fields=("updated_at",))
+
+        from notifications.models import Notification
+        from notifications.services import notify_users
+
+        notify_users(
+            recipients=_message_notification_recipients(conversation, sender),
+            notification_type=Notification.Type.NEW_MESSAGE,
+            safe_link=reverse(
+                "community:conversation",
+                args=(conversation.pk,),
+            ),
+            dedupe_key=f"conversation:{conversation.pk}:message:{message.pk}",
+        )
+        return message
 
 
 def may_review_tutor(reviewer, tutor):
@@ -598,6 +780,19 @@ def answer_tutor_question(*, question_id, tutor_user, answer):
             question.answered_at = None
         question.answer = answer
         question.save(update_fields=("answer", "answered_at", "updated_at"))
+        if answer and not was_answered and question.asker_id:
+            from notifications.models import Notification
+            from notifications.services import notify_users, student_event_recipients
+
+            notify_users(
+                recipients=student_event_recipients(question.asker),
+                notification_type=Notification.Type.QUESTION_ANSWERED,
+                safe_link=reverse(
+                    "community:tutor_questions",
+                    kwargs={"public_id": question.tutor.public_id},
+                ),
+                dedupe_key=f"tutor-question:{question.pk}:answered",
+            )
         return question
 
 
@@ -606,7 +801,6 @@ def submit_contact_enquiry(*, name, email, subject, message):
         User.objects.filter(is_active=True, is_staff=True)
         .exclude(email="")
         .order_by("pk")
-        .values_list("email", flat=True)
     )
     if not recipients:
         raise ContactSubmissionError(
@@ -619,42 +813,16 @@ def submit_contact_enquiry(*, name, email, subject, message):
         subject=subject.strip(),
         message=message.strip(),
     )
-    email_message = EmailMessage(
-        subject="New contact enquiry",
-        body=(
-            f"Name: {enquiry.name}\n"
-            f"Email: {enquiry.email}\n"
-            f"Subject: {enquiry.subject}\n\n"
-            f"{enquiry.message}"
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=recipients,
+    from notifications.models import Notification
+    from notifications.services import notify_users
+
+    notify_users(
+        recipients=recipients,
+        notification_type=Notification.Type.CONTACT_ENQUIRY,
+        safe_link=reverse("admin:community_contactenquiry_changelist"),
+        dedupe_key=f"contact-enquiry:{enquiry.pk}",
     )
-    try:
-        sent_count = email_message.send(fail_silently=False)
-    except (OSError, smtplib.SMTPException) as error:
-        raise ContactEmailError(
-            "The enquiry was saved, but staff could not be notified by email."
-        ) from error
-    if sent_count != 1:
-        raise ContactEmailError(
-            "The enquiry was saved, but staff could not be notified by email."
-        )
     return enquiry
-
-
-def _send_safeguarding_report_email(report_id, recipients):
-    message = EmailMessage(
-        subject="Safeguarding report received",
-        body=(
-            "A safeguarding report has been submitted. "
-            f"Review report reference {report_id} in the staff report queue."
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=recipients,
-    )
-    if message.send(fail_silently=False) != 1:
-        raise RuntimeError("The safeguarding report notification could not be sent.")
 
 
 def report_target_is_allowed(reporter, target):
@@ -681,6 +849,11 @@ def report_target_is_allowed(reporter, target):
         return question_visible_to_user(target, reporter)
     if isinstance(target, CommunityComment):
         return comment_can_be_reported(target, reporter)
+    if isinstance(target, Message):
+        return (
+            not target.removed
+            and conversation_visible_to_user(target.conversation, reporter)
+        )
     if not isinstance(target, User) or target.pk == reporter.pk:
         return False
     reporter_shared = (
@@ -742,19 +915,20 @@ def submit_report(*, reporter, target, category, details):
                 recipients = list(
                     User.objects.filter(is_active=True, is_staff=True)
                     .exclude(email="")
-                    .values_list("email", flat=True)
+                    .order_by("pk")
                 )
                 if not recipients:
                     raise ReportSubmissionError(
                         "No staff notification recipients are configured."
                     )
-                transaction.on_commit(
-                    lambda report_pk=report.pk, recipient_list=recipients: (
-                        _send_safeguarding_report_email(
-                            report_pk,
-                            recipient_list,
-                        )
-                    )
+                from notifications.models import Notification
+                from notifications.services import notify_users
+
+                notify_users(
+                    recipients=recipients,
+                    notification_type=Notification.Type.SAFEGUARDING_REPORT,
+                    safe_link=reverse("community:staff_reports"),
+                    dedupe_key=f"safeguarding-report:{report.pk}",
                 )
     except User.DoesNotExist as error:
         raise ReportSubmissionError(

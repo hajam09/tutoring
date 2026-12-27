@@ -1280,10 +1280,19 @@ URL_ACCESS_TABLE = {
     "payments:record": "payment_action",
     "payments:refund": "payment_action",
     "payments:reverse": "payment_action",
+    "notifications:list": "authenticated",
+    "notifications:mark_read": "notification_action",
+    "notifications:preferences": "authenticated",
     "community:report_tutor": "report_tutor",
     "community:report_person": "report_person",
     "community:contact": "public",
     "community:tutor_questions": "public",
+    "community:messages": "authenticated",
+    "community:conversation": "message_conversation",
+    "community:start_tutor_conversation": "message_start",
+    "community:start_student_conversation": "message_start",
+    "community:report_message": "report_content",
+    "community:reported_conversation": "report_conversation",
     "community:staff_reports": "review_reports",
     "community:hide_profile": "moderate_accounts",
     "community:moderate_account": "moderate_accounts",
@@ -1471,6 +1480,7 @@ class TableDrivenPermissionsTests(TestCase):
             "payments:stripe_refund": {"checkout_id": 999999},
             "payments:refund": {"lesson_id": 999999},
             "payments:reverse": {"entry_id": 999999},
+            "notifications:mark_read": {"notification_id": 999999},
             "community:report_tutor": {
                 "public_id": self.booking_tutor.tutor_profile.public_id,
             },
@@ -1483,6 +1493,13 @@ class TableDrivenPermissionsTests(TestCase):
             "community:report_question": {"question_id": 999999},
             "community:report_review": {"review_id": 999999},
             "community:report_comment": {"comment_id": 999999},
+            "community:conversation": {"conversation_id": 999999},
+            "community:start_tutor_conversation": {
+                "public_id": "00000000-0000-0000-0000-000000000001",
+            },
+            "community:start_student_conversation": {"student_id": 999999},
+            "community:report_message": {"message_id": 999999},
+            "community:reported_conversation": {"report_id": 999999},
             "community:submit_review": {
                 "public_id": self.booking_tutor.tutor_profile.public_id,
             },
@@ -1598,6 +1615,8 @@ class TableDrivenPermissionsTests(TestCase):
             "payments:stripe_refund",
         }:
             return self.client.post(url, {"confirm": "on"})
+        if route_name == "notifications:mark_read":
+            return self.client.post(url)
         if route_name in {
             "payments:record",
             "payments:refund",
@@ -1706,12 +1725,19 @@ class TableDrivenPermissionsTests(TestCase):
                             302 if user_kind == "admin" else 404
                         )
                         self.assertEqual(response.status_code, expected_status)
+                    elif policy == "notification_action":
+                        self.assertEqual(response.status_code, 404)
                     elif policy == "report_tutor":
                         self.assertEqual(response.status_code, 200)
                     elif policy == "report_person":
                         self.assertEqual(response.status_code, 403)
                     elif policy == "report_content":
                         self.assertEqual(response.status_code, 404)
+                    elif policy in {"message_conversation", "message_start"}:
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "report_conversation":
+                        expected_status = 404 if user_kind == "admin" else 403
+                        self.assertEqual(response.status_code, expected_status)
                     elif policy == "review_write":
                         expected_status = (
                             403
@@ -2805,15 +2831,22 @@ class AdultParentAccessTests(TestCase):
         )
         link = self.create_link(student, parent)
 
-        with patch(
-            "accounts.models.timezone.localdate",
-            return_value=date(2026, 6, 29),
-        ):
-            call_command("notify_lapsed_parent_links", verbosity=0)
-            call_command("notify_lapsed_parent_links", verbosity=0)
+        with self.captureOnCommitCallbacks(execute=True):
+            with patch(
+                "accounts.models.timezone.localdate",
+                return_value=date(2026, 6, 29),
+            ):
+                call_command("notify_lapsed_parent_links", verbosity=0)
+                call_command("notify_lapsed_parent_links", verbosity=0)
 
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, [student.email])
-        self.assertEqual(mail.outbox[0].bcc, [parent.email])
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertCountEqual(
+            [message.to[0] for message in mail.outbox],
+            [student.email, parent.email],
+        )
+        for message in mail.outbox:
+            self.assertIn("/notifications/", message.body)
+            self.assertNotIn(student.email, message.body)
+            self.assertNotIn(parent.email, message.body)
         link.refresh_from_db()
         self.assertIsNotNone(link.adult_lapse_notified_at)

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Start a conversation | Tutoring{% endblock %}
+
+{% block content %}
+    <h1>Message {{ tutor.user.public_name }}</h1>
+    {% if student %}
+        <p>Conversation for {{ student.public_name }}.</p>
+    {% endif %}
+    {% if student and student.student_profile.is_minor %}
+        <div class="alert alert-info" role="status">
+            These messages are visible to the student's currently approved parent.
+        </div>
+    {% endif %}
+
+    <form method="post" class="card card-body">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        {% if children %}
+            <label class="form-label" for="student_id">Choose a child</label>
+            <select class="form-select mb-3" id="student_id" name="student_id" required>
+                <option value="">Choose a child</option>
+                {% for child in children %}
+                    <option value="{{ child.pk }}"
+                            {% if request.POST.student_id == child.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ child.public_name }}
+                    </option>
+                {% endfor %}
+            </select>
+        {% endif %}
+        <label class="form-label" for="{{ form.body.id_for_label }}">
+            Your message
+        </label>
+        {{ form.body }}
+        {{ form.body.errors }}
+        <div class="form-text">{{ form.body.help_text }}</div>
+        <button class="btn btn-primary mt-3" type="submit">Send message</button>
+    </form>
+{% endblock %}

@@ -85,6 +85,120 @@ class Report(models.Model):
         return f"{self.get_category_display()} report #{self.pk}"
 
 
+class Conversation(BaseModel):
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.PROTECT,
+        related_name="message_conversations",
+    )
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="message_conversations",
+    )
+
+    class Meta:
+        ordering = ("-updated_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tutor", "student"),
+                name="unique_tutor_student_conversation",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("student", "-updated_at"),
+                name="conversation_student_recent",
+            ),
+            models.Index(
+                fields=("tutor", "-updated_at"),
+                name="conversation_tutor_recent",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Conversation #{self.pk}"
+
+
+class Message(BaseModel):
+    conversation = models.ForeignKey(
+        Conversation,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_messages",
+    )
+    body = models.TextField(max_length=2000, blank=True)
+    removed = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        indexes = [
+            models.Index(
+                fields=("conversation", "created_at"),
+                name="conversation_message_order",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.body and not self.removed:
+            from tutors.models import validate_public_tutor_text
+
+            validate_public_tutor_text(self.body)
+        elif not self.body and not self.removed:
+            raise ValidationError({"body": _("Message text is required.")})
+
+    def __str__(self):
+        return f"Message #{self.pk}"
+
+
+class StaffConversationAccessAudit(models.Model):
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="conversation_access_audits",
+    )
+    report = models.ForeignKey(
+        Report,
+        on_delete=models.PROTECT,
+        related_name="conversation_access_audits",
+    )
+    conversation = models.ForeignKey(
+        Conversation,
+        on_delete=models.PROTECT,
+        related_name="staff_access_audits",
+    )
+    accessed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-accessed_at", "-pk")
+        indexes = [
+            models.Index(
+                fields=("conversation", "accessed_at"),
+                name="conversation_staff_audit",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Conversation access audits cannot be edited.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Conversation access audits cannot be deleted.")
+
+    def __str__(self):
+        return f"Conversation access audit #{self.pk}"
+
+
 class ContactEnquiry(models.Model):
     name = models.CharField(max_length=120)
     email = models.EmailField(max_length=254)

@@ -5,9 +5,9 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.core.mail import EmailMessage
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import ParentLink, StudentProfile
@@ -40,6 +40,23 @@ AVAILABLE_PERIOD_TIMES = {
     )
     for period in AvailabilityPeriod
 }
+
+
+def _notify_lesson_event(
+    lesson,
+    notification_type,
+    event_key,
+    *,
+    exclude=(),
+):
+    from notifications.services import lesson_event_recipients, notify_users
+
+    notify_users(
+        recipients=lesson_event_recipients(lesson, exclude=exclude),
+        notification_type=notification_type,
+        safe_link=reverse("bookings:lesson_detail", args=(lesson.pk,)),
+        dedupe_key=event_key,
+    )
 
 
 class LessonRequestError(Exception):
@@ -270,7 +287,7 @@ def create_lesson_request(
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             try:
                 with transaction.atomic():
-                    return Lesson.objects.create(
+                    lesson = Lesson.objects.create(
                         tutor=tutor,
                         student=locked_student,
                         booked_by=requesting_user,
@@ -282,6 +299,14 @@ def create_lesson_request(
                         amount=amount,
                         status=Lesson.Status.REQUESTED,
                     )
+                    from notifications.models import Notification
+
+                    _notify_lesson_event(
+                        lesson,
+                        Notification.Type.LESSON_REQUESTED,
+                        f"lesson:{lesson.pk}:requested",
+                    )
+                    return lesson
             except IntegrityError as error:
                 raise LessonRequestError(
                     "A lesson request already exists for this time."
@@ -448,6 +473,14 @@ def accept_lesson_request(*, lesson_id, tutor_user):
                 "updated_at",
             ),
         )
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.LESSON_DECIDED,
+            f"lesson:{lesson.pk}:decision:confirmed",
+            exclude=(tutor_user,),
+        )
         return lesson
 
 
@@ -479,6 +512,14 @@ def decline_lesson_request(*, lesson_id, tutor_user, reason=""):
                 "decline_reason",
                 "updated_at",
             ),
+        )
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.LESSON_DECIDED,
+            f"lesson:{lesson.pk}:decision:declined",
+            exclude=(tutor_user,),
         )
         return lesson
 
@@ -686,6 +727,14 @@ def cancel_lesson(*, lesson_id, actor, reason):
             ),
         )
         _close_pending_reschedules(lesson, actor=actor, when=now)
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.LESSON_CANCELLED,
+            f"lesson:{lesson.pk}:cancelled",
+            exclude=(actor,),
+        )
         return lesson
 
 
@@ -798,13 +847,22 @@ def create_reschedule_request(
             lesson,
             start_at=new_start_local,
         )
-        return RescheduleRequest.objects.create(
+        proposal = RescheduleRequest.objects.create(
             lesson=lesson,
             new_start_at=new_start_local,
             reason=reason,
             proposed_by=actor,
             status=RescheduleRequest.Status.PENDING,
         )
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.RESCHEDULE_REQUESTED,
+            f"reschedule:{proposal.pk}:requested",
+            exclude=(actor,),
+        )
+        return proposal
 
 
 def decide_reschedule_request(*, reschedule_id, actor, decision):
@@ -873,6 +931,14 @@ def decide_reschedule_request(*, reschedule_id, actor, decision):
                 "updated_at",
             ),
         )
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.RESCHEDULE_DECIDED,
+            f"reschedule:{proposal.pk}:decision:{target_status}",
+            exclude=(actor,),
+        )
         return proposal
 
 
@@ -901,25 +967,18 @@ def withdraw_reschedule_request(*, reschedule_id, actor):
                 "updated_at",
             ),
         )
+        from notifications.models import Notification
+
+        _notify_lesson_event(
+            lesson,
+            Notification.Type.RESCHEDULE_DECIDED,
+            f"reschedule:{proposal.pk}:withdrawn",
+            exclude=(actor,),
+        )
         return proposal
 
 
-def _send_safeguarding_cancellation_email(recipients):
-    message = EmailMessage(
-        subject="Lesson booking update",
-        body=(
-            "A future lesson has been cancelled and will not take place at "
-            "the scheduled time. Please use your tutoring account to review "
-            "the booking and discuss next steps."
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=recipients,
-    )
-    if message.send(fail_silently=False) != 1:
-        raise RuntimeError("The lesson cancellation email could not be sent.")
-
-
-def _system_cancel_lesson(lesson, now, *, notify_student=False):
+def _system_cancel_lesson(lesson, now):
     lesson.status = Lesson.Status.CANCELLED
     lesson.cancelled_by = None
     lesson.cancelled_at = now
@@ -940,29 +999,12 @@ def _system_cancel_lesson(lesson, now, *, notify_student=False):
         ),
     )
     _close_pending_reschedules(lesson, when=now)
-    recipients = {lesson.tutor.user.email}
-    if lesson.booked_by.role == User.Role.PARENT:
-        recipients.add(lesson.booked_by.email)
-    else:
-        link = (
-            ParentLink.objects.select_related("parent")
-            .filter(
-                student=lesson.student,
-                status=ParentLink.Status.APPROVED,
-                parent__is_active=True,
-                parent__email_verified_at__isnull=False,
-            )
-            .order_by("-requested_at")
-            .first()
-        )
-        if link is not None:
-            recipients.add(link.parent.email)
-    if notify_student:
-        recipients.add(lesson.student.email)
-    transaction.on_commit(
-        lambda recipient_list=sorted(recipients): (
-            _send_safeguarding_cancellation_email(recipient_list)
-        )
+    from notifications.models import Notification
+
+    _notify_lesson_event(
+        lesson,
+        Notification.Type.LESSON_CANCELLED,
+        f"lesson:{lesson.pk}:cancelled",
     )
 
 
@@ -990,7 +1032,7 @@ def cancel_future_lessons_for_user(user):
         )
         cancelled_count = 0
         for lesson in affected:
-            _system_cancel_lesson(lesson, now, notify_student=True)
+            _system_cancel_lesson(lesson, now)
             cancelled_count += 1
         return cancelled_count
 

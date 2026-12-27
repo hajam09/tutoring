@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
+from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
@@ -147,11 +148,21 @@ def request_parent_link(student, parent):
 
         try:
             with transaction.atomic():
-                return ParentLink.objects.create(
+                link = ParentLink.objects.create(
                     student=student,
                     parent=parent,
                     adult_consent_at=adult_consent_at,
                 )
+                from notifications.models import Notification
+                from notifications.services import notify_users
+
+                notify_users(
+                    recipients=(parent,),
+                    notification_type=Notification.Type.PARENT_LINK_REQUESTED,
+                    safe_link=reverse("accounts:parent_dashboard"),
+                    dedupe_key=f"parent-link:{link.pk}:requested",
+                )
+                return link
         except IntegrityError as error:
             active_link = ParentLink.objects.filter(
                 student=student,
@@ -211,6 +222,25 @@ def decide_parent_link(link, decision):
     link.status = decision
     link.decided_at = timezone.now()
     link.save(update_fields=("status", "decided_at", "updated_at"))
+    from notifications.models import Notification
+    from notifications.services import current_parent_recipients, notify_users
+
+    event_key = f"parent-link:{link.pk}:decision:{decision}"
+    notify_users(
+        recipients=(link.student,),
+        notification_type=Notification.Type.PARENT_LINK_DECIDED,
+        safe_link=reverse("accounts:student_dashboard"),
+        dedupe_key=f"{event_key}:student",
+    )
+    parent_recipients = [link.parent]
+    if link.student.student_profile.is_minor:
+        parent_recipients.extend(current_parent_recipients(link.student))
+    notify_users(
+        recipients=parent_recipients,
+        notification_type=Notification.Type.PARENT_LINK_DECIDED,
+        safe_link=reverse("accounts:parent_dashboard"),
+        dedupe_key=f"{event_key}:parent",
+    )
     return link
 
 

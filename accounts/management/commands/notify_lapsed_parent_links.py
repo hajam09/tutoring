@@ -1,10 +1,11 @@
-from django.conf import settings
-from django.core.mail import EmailMessage
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import ParentLink
+from notifications.models import Notification
+from notifications.services import notify_users
 
 
 class Command(BaseCommand):
@@ -42,23 +43,19 @@ class Command(BaseCommand):
                 if link is None or link.student.student_profile.is_minor:
                     continue
 
-                message = EmailMessage(
-                    subject="Parent access has lapsed",
-                    body=(
-                        f"The parent link between {link.student.get_full_name()} "
-                        f"and {link.parent.get_full_name()} has lapsed because "
-                        "the student is now 18 or over. Parent access has ended. "
-                        "The student can keep read-only access from their "
-                        "dashboard or end the link."
-                    ),
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    to=[link.student.email],
-                    bcc=[link.parent.email],
+                event_key = f"parent-link:{link.pk}:lapsed"
+                notify_users(
+                    recipients=(link.student,),
+                    notification_type=Notification.Type.PARENT_LINK_LAPSED,
+                    safe_link=reverse("accounts:student_dashboard"),
+                    dedupe_key=f"{event_key}:student",
                 )
-                if message.send(fail_silently=False) != 1:
-                    raise CommandError(
-                        f"Could not send lapse notification for link {link.pk}."
-                    )
+                notify_users(
+                    recipients=(link.parent,),
+                    notification_type=Notification.Type.PARENT_LINK_LAPSED,
+                    safe_link=reverse("accounts:parent_dashboard"),
+                    dedupe_key=f"{event_key}:parent",
+                )
 
                 link.adult_lapse_notified_at = timezone.now()
                 link.save(update_fields=("adult_lapse_notified_at", "updated_at"))

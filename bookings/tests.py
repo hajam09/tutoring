@@ -1753,12 +1753,21 @@ class LessonChangeTests(LessonFixtureMixin, TestCase):
         self.assertEqual(adult_lesson.status, Lesson.Status.CONFIRMED)
         proposal = RescheduleRequest.objects.get(lesson=minor_lessons[1])
         self.assertEqual(proposal.status, RescheduleRequest.Status.CANCELLED)
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(len(mail.outbox), 6)
+        self.assertCountEqual(
+            [message.to[0] for message in mail.outbox],
+            [
+                self.tutor_user.email,
+                self.parent.email,
+                minor_students[0].email,
+                self.tutor_user.email,
+                self.parent.email,
+                minor_students[1].email,
+            ],
+        )
         for message in mail.outbox:
-            self.assertCountEqual(
-                message.to,
-                [self.tutor_user.email, self.parent.email],
-            )
+            self.assertEqual(len(message.to), 1)
+            self.assertIn("/notifications/", message.body)
             self.assertNotIn("DBS", message.body)
             self.assertNotIn("identity", message.body.lower())
             self.assertNotIn("check", message.body.lower())

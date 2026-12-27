@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Conversation | Tutoring{% endblock %}
+
+{% block content %}
+    {% if staff_report %}
+        <h1>Reported conversation</h1>
+        <p>
+            Staff access for report #{{ staff_report.pk }} is recorded.
+            <a href="{% url 'community:staff_reports' %}">Return to reports</a>
+        </p>
+    {% else %}
+        <h1>Messages with {{ conversation.tutor.user.public_name }}</h1>
+        <p>
+            Student: {{ conversation.student.public_name }}
+        </p>
+        <p><a href="{% url 'community:messages' %}">All messages</a></p>
+    {% endif %}
+
+    {% if student_is_minor %}
+        <div class="alert alert-info" role="status">
+            These messages are visible to the student's currently approved parent.
+        </div>
+    {% endif %}
+
+    <section class="vstack gap-3 mb-4" aria-label="Conversation messages">
+        {% for message in conversation_messages %}
+            <article class="card">
+                <div class="card-body">
+                    <p class="small text-body-secondary mb-1">
+                        {% if message.sender_id %}
+                            {{ message.sender.public_name }}
+                            {% if message.sender.role == "PARENT" %}(Parent){% endif %}
+                        {% else %}
+                            Former user
+                        {% endif %}
+                        · {{ message.created_at|date:"j M Y, H:i" }}
+                    </p>
+                    {% if message.removed %}
+                        <p class="mb-0 text-body-secondary">Message removed.</p>
+                    {% else %}
+                        <div>{{ message.body|linebreaksbr }}</div>
+                    {% endif %}
+                    {% if not staff_report and not message.removed %}
+                        <a class="small"
+                           href="{% url 'community:report_message' message.pk %}">
+                            Report this message
+                        </a>
+                    {% endif %}
+                </div>
+            </article>
+        {% empty %}
+            <p>No messages yet.</p>
+        {% endfor %}
+    </section>
+
+    {% if can_send %}
+        <form method="post" class="card card-body">
+            {% csrf_token %}
+            {{ form.non_field_errors }}
+            <label class="form-label" for="{{ form.body.id_for_label }}">
+                Send a message
+            </label>
+            {{ form.body }}
+            {{ form.body.errors }}
+            <div class="form-text">{{ form.body.help_text }}</div>
+            <button class="btn btn-primary mt-3" type="submit">Send</button>
+        </form>
+    {% endif %}
+{% endblock %}

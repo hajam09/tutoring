@@ -94,6 +94,14 @@
             {% if lesson.outcome_at %}Correct outcome or edit notes{% else %}Record lesson outcome{% endif %}
         </a>
     {% endif %}
+    {% if request.user.pk == lesson.tutor.user_id %}
+        {% if lesson.status == "CONFIRMED" or lesson.status == "COMPLETED" %}
+            <a class="btn btn-outline-primary my-3"
+               href="{% url 'community:start_student_conversation' lesson.student_id %}">
+                Message this student
+            </a>
+        {% endif %}
+    {% endif %}
     {% if can_cancel or can_propose_reschedule %}
         <section class="d-flex flex-wrap gap-2 my-3" aria-label="Lesson actions">
             {% if can_cancel %}

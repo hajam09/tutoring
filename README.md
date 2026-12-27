@@ -59,6 +59,13 @@ Copy the `whsec_...` value printed by `stripe listen` into
 `STRIPE_WEBHOOK_SECRET` in `.env`, then restart Django. Use Stripe test mode
 only; never put live keys or card details in the repository.
 
+## Lesson reminder schedule
+
+Run `venv\Scripts\python.exe manage.py send_lesson_reminders` every 15
+minutes using Task Scheduler or another scheduler. Each run selects confirmed
+lessons starting 23 hours 45 minutes to 24 hours later; a unique event key
+prevents duplicate reminders if the command is retried.
+
 Tutor questions are private until answered; answered questions are public
 unless hidden by permitted staff. Questions are included in the asker’s export,
 and deletion anonymizes and hides the asker’s question. A tutor’s own answer is
@@ -66,6 +73,12 @@ included in that tutor’s export; deleting the tutor hides the question and
 removes the answer. Comments and reactions are included in the author’s export.
 Deletion removes the user’s reactions and comments, keeping a text-free
 placeholder when a deleted comment has replies.
+
+Private messages are text-only and limited to 20 per account per hour. Message
+text is included in participant exports; on account deletion, messages authored
+by that account are cleared and detached while the thread and report-access
+audit remain for the other participant. Staff can open a conversation only
+from a report, and each access is recorded.
 
 ## Proposed data-retention choices — please confirm
 
@@ -85,6 +98,9 @@ placeholder when a deleted comment has replies.
   data was excluded and flagged for staff review, without retaining a link to
   the anonymised account. Downloaded export archives are not retained by the
   application.
+- Keep reported-message threads and staff conversation-access records for
+  moderation and safeguarding review; remove the deleted account’s message
+  text and sender link while preserving the other participant’s messages.
 - Keep contact enquiries for staff follow-up until a retention period is
   confirmed. They are included in a user's export when the enquiry email
   matches their account email and are deleted with that account.

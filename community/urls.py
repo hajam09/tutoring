@@ -6,6 +6,32 @@ app_name = "community"
 
 urlpatterns = [
     path("contact/", views.contact_us, name="contact"),
+    path("messages/", views.messages_list, name="messages"),
+    path(
+        "messages/<int:conversation_id>/",
+        views.conversation_detail,
+        name="conversation",
+    ),
+    path(
+        "messages/tutor/<uuid:public_id>/start/",
+        views.start_tutor_conversation,
+        name="start_tutor_conversation",
+    ),
+    path(
+        "messages/student/<int:student_id>/start/",
+        views.start_student_conversation,
+        name="start_student_conversation",
+    ),
+    path(
+        "messages/<int:message_id>/report/",
+        views.report_message,
+        name="report_message",
+    ),
+    path(
+        "staff/reports/<int:report_id>/conversation/",
+        views.reported_conversation,
+        name="reported_conversation",
+    ),
     path(
         "tutors/<uuid:public_id>/questions/",
         views.tutor_questions,

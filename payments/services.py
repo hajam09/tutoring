@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.urls import reverse
 from django.utils import timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
@@ -33,6 +34,17 @@ class PaymentActionError(Exception):
 
 
 UK_TIME_ZONE = ZoneInfo("Europe/London")
+
+
+def _notify_payment_event(lesson, notification_type, event_key):
+    from notifications.services import lesson_event_recipients, notify_users
+
+    notify_users(
+        recipients=lesson_event_recipients(lesson),
+        notification_type=notification_type,
+        safe_link=reverse("bookings:lesson_detail", args=(lesson.pk,)),
+        dedupe_key=event_key,
+    )
 
 
 def payment_status(lesson, entries=None):
@@ -111,7 +123,7 @@ def record_payment(*, lesson_id, tutor_user, method, note=""):
         entries = _entries_for_update(lesson)
         if payment_status(lesson, entries) != PaymentEntry.Status.UNPAID:
             raise PaymentActionError("This lesson is not unpaid.")
-        return PaymentEntry.objects.create(
+        entry = PaymentEntry.objects.create(
             lesson=lesson,
             type=PaymentEntry.Type.PAID,
             amount=lesson.amount,
@@ -120,6 +132,14 @@ def record_payment(*, lesson_id, tutor_user, method, note=""):
             recorded_by=tutor_user,
             payer=lesson.booked_by,
         )
+        from notifications.models import Notification
+
+        _notify_payment_event(
+            lesson,
+            Notification.Type.PAYMENT_RECEIVED,
+            f"payment-entry:{entry.pk}:recorded",
+        )
+        return entry
 
 
 def record_refund(*, lesson_id, actor, method, note=""):
@@ -145,7 +165,7 @@ def record_refund(*, lesson_id, actor, method, note=""):
             raise PaymentActionError("Only paid lessons can be refunded.")
         if any(entry.method == PaymentEntry.Method.STRIPE for entry in entries):
             raise PaymentActionError("Stripe payments must be refunded through Stripe.")
-        return PaymentEntry.objects.create(
+        entry = PaymentEntry.objects.create(
             lesson=lesson,
             type=PaymentEntry.Type.REFUNDED,
             amount=lesson.amount,
@@ -154,6 +174,14 @@ def record_refund(*, lesson_id, actor, method, note=""):
             recorded_by=actor,
             payer=lesson.booked_by,
         )
+        from notifications.models import Notification
+
+        _notify_payment_event(
+            lesson,
+            Notification.Type.PAYMENT_REFUNDED,
+            f"payment-entry:{entry.pk}:recorded",
+        )
+        return entry
 
 
 def reverse_payment_entry(*, entry_id, actor, note=""):
@@ -381,7 +409,7 @@ def _mark_checkout_paid(checkout, obj):
             "updated_at",
         )
     )
-    PaymentEntry.objects.get_or_create(
+    entry, created = PaymentEntry.objects.get_or_create(
         method=PaymentEntry.Method.STRIPE,
         stripe_object_id=checkout.payment_intent_id or checkout.session_id,
         defaults={
@@ -393,6 +421,14 @@ def _mark_checkout_paid(checkout, obj):
             "stripe_checkout": checkout,
         },
     )
+    if created:
+        from notifications.models import Notification
+
+        _notify_payment_event(
+            checkout.lesson,
+            Notification.Type.PAYMENT_RECEIVED,
+            f"payment-entry:{entry.pk}:recorded",
+        )
 
 
 def _mark_stripe_refund(checkout, refund):
@@ -423,7 +459,7 @@ def _mark_stripe_refund(checkout, refund):
     checkout.save(
         update_fields=("status", "refund_id", "refund_required", "updated_at")
     )
-    PaymentEntry.objects.get_or_create(
+    entry, created = PaymentEntry.objects.get_or_create(
         method=PaymentEntry.Method.STRIPE,
         stripe_object_id=refund_id,
         defaults={
@@ -435,6 +471,14 @@ def _mark_stripe_refund(checkout, refund):
             "stripe_checkout": checkout,
         },
     )
+    if created:
+        from notifications.models import Notification
+
+        _notify_payment_event(
+            checkout.lesson,
+            Notification.Type.PAYMENT_REFUNDED,
+            f"payment-entry:{entry.pk}:recorded",
+        )
 
 
 def process_stripe_event(event):
