@@ -4,7 +4,10 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -19,15 +22,32 @@ from tutors.models import (
     TutorProfile,
 )
 
-from .models import ModerationAuditEntry, Report
+from .models import (
+    CommunityComment,
+    ContactEnquiry,
+    ModerationAuditEntry,
+    Reaction,
+    Report,
+    SubmissionRateLimit,
+    TutorQuestion,
+)
 from .services import (
+    CONTACT_LIMIT_PER_HOUR,
+    QUESTION_LIMIT_PER_HOUR,
     ModerationActionError,
     ReportSubmissionError,
+    TutorQuestionError,
+    answer_tutor_question,
+    consume_submission_rate_limit,
+    create_comment,
+    create_tutor_question,
+    delete_comment,
     hide_tutor_profile,
     restore_account,
     staff_report_queryset,
     submit_report,
     suspend_account,
+    toggle_reaction,
 )
 
 User = get_user_model()
@@ -94,6 +114,754 @@ class CommunityFixtureMixin:
         student.student_profile.date_of_birth = dob
         student.student_profile.save(update_fields=("date_of_birth",))
         return student
+
+
+class ContactEnquiryTests(CommunityFixtureMixin, TestCase):
+    def test_public_form_saves_enquiry_and_emails_staff(self):
+        url = reverse("community:contact")
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "not for emergencies or safeguarding reports")
+        self.assertContains(response, "call 999")
+        self.assertContains(response, 'name="website"')
+        response = self.client.post(
+            url,
+            {
+                "name": "Alex Example",
+                "email": "Alex@example.com",
+                "subject": "A question",
+                "message": "Please contact me about tutoring.",
+                "website": "",
+            },
+            REMOTE_ADDR="192.0.2.10",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your enquiry has been received.")
+        enquiry = ContactEnquiry.objects.get()
+        self.assertEqual(enquiry.name, "Alex Example")
+        self.assertEqual(enquiry.email, "alex@example.com")
+        self.assertEqual(enquiry.message, "Please contact me about tutoring.")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.staff.email])
+        self.assertIn(enquiry.message, mail.outbox[0].body)
+
+    def test_honeypot_discards_submission_without_storing_or_emailing(self):
+        response = self.client.post(
+            reverse("community:contact"),
+            {
+                "name": "Spam Bot",
+                "email": "spam@example.com",
+                "subject": "Spam",
+                "message": "Spam message.",
+                "website": "https://spam.example.com",
+            },
+            REMOTE_ADDR="192.0.2.11",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Thank you for contacting us")
+        self.assertFalse(ContactEnquiry.objects.exists())
+        self.assertEqual(mail.outbox, [])
+
+    def test_rate_limit_is_shared_by_clients_for_the_same_ip(self):
+        url = reverse("community:contact")
+        payload = {
+            "name": "Alex Example",
+            "email": "alex@example.com",
+            "subject": "A question",
+            "message": "Please contact me.",
+            "website": "",
+        }
+        for _ in range(CONTACT_LIMIT_PER_HOUR):
+            response = self.client.post(
+                url,
+                payload,
+                REMOTE_ADDR="192.0.2.12",
+            )
+            self.assertEqual(response.status_code, 200)
+
+        other_client = self.client_class()
+        limited = other_client.post(
+            url,
+            payload,
+            REMOTE_ADDR="192.0.2.12",
+        )
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(ContactEnquiry.objects.count(), CONTACT_LIMIT_PER_HOUR)
+        self.assertEqual(len(mail.outbox), CONTACT_LIMIT_PER_HOUR)
+        self.assertTrue(
+            consume_submission_rate_limit(
+                scope="contact_ip",
+                key="192.0.2.13",
+                limit=CONTACT_LIMIT_PER_HOUR,
+            )
+        )
+        self.assertEqual(SubmissionRateLimit.objects.count(), 2)
+
+    def test_header_injection_is_rejected(self):
+        response = self.client.post(
+            reverse("community:contact"),
+            {
+                "name": "Alex Example",
+                "email": "alex@example.com\r\nBcc: victim@example.com",
+                "subject": "A question\r\nBcc: victim@example.com",
+                "message": "Please contact me.",
+                "website": "",
+            },
+            REMOTE_ADDR="192.0.2.14",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ContactEnquiry.objects.exists())
+        self.assertEqual(mail.outbox, [])
+
+    def test_staff_can_view_and_mark_enquiries_handled_in_admin(self):
+        enquiry = ContactEnquiry.objects.create(
+            name="Alex Example",
+            email="alex@example.com",
+            subject="A question",
+            message="Please contact me.",
+        )
+        self.client.force_login(self.staff)
+        url = reverse("admin:community_contactenquiry_change", args=(enquiry.pk,))
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.post(
+            url,
+            {
+                "name": enquiry.name,
+                "email": enquiry.email,
+                "subject": enquiry.subject,
+                "message": enquiry.message,
+                "handled": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        enquiry.refresh_from_db()
+        self.assertTrue(enquiry.handled)
+        self.assertEqual(enquiry.handled_by, self.staff)
+        self.assertIsNotNone(enquiry.handled_at)
+
+    def test_contact_admin_requires_dedicated_permission(self):
+        staff_user = User.objects.create_user(
+            email="community.contact.staff@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            is_staff=True,
+        )
+        enquiry = ContactEnquiry.objects.create(
+            name="Alex Example",
+            email="alex@example.com",
+            subject="A question",
+            message="Please contact me.",
+        )
+        self.client.force_login(staff_user)
+        url = reverse("admin:community_contactenquiry_change", args=(enquiry.pk,))
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class TutorQuestionTests(CommunityFixtureMixin, TestCase):
+    def create_adult_student(self, email="community.adult.questioner@example.com"):
+        user = User.objects.create_user(
+            email=email,
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name="Taylor",
+            last_name="Questioner",
+            email_verified_at=timezone.now(),
+        )
+        user.student_profile.date_of_birth = (
+            timezone.localdate() - timedelta(days=21 * 365)
+        )
+        user.student_profile.save(update_fields=("date_of_birth",))
+        return user
+
+    def create_question(self, asker=None):
+        return create_tutor_question(
+            tutor_id=self.tutor.pk,
+            asker=asker or self.create_adult_student(),
+            subject=self.subject,
+            question="How do you help with revision?",
+        )
+
+    def page_url(self):
+        return reverse("community:tutor_questions", args=(self.tutor.public_id,))
+
+    def test_question_submission_requires_interaction_and_excludes_unlinked_minor(self):
+        self.reporter.email_verified_at = timezone.now()
+        self.reporter.save(update_fields=("email_verified_at",))
+        self.client.force_login(self.reporter)
+        response = self.client.post(
+            self.page_url(),
+            {
+                "action": "ask",
+                "subject": self.subject.pk,
+                "question": "How do you teach algebra?",
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(TutorQuestion.objects.exists())
+
+        adult = self.create_adult_student()
+        self.client.force_login(adult)
+        response = self.client.post(
+            self.page_url(),
+            {
+                "action": "ask",
+                "subject": self.subject.pk,
+                "question": "How do you teach algebra?",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        question = TutorQuestion.objects.get()
+        self.assertEqual(question.asker, adult)
+        self.assertEqual(question.tutor, self.tutor)
+
+    def test_tutor_cannot_ask_on_own_profile(self):
+        with self.assertRaises(TutorQuestionError):
+            create_tutor_question(
+                tutor_id=self.tutor.pk,
+                asker=self.tutor_user,
+                subject=self.subject,
+                question="Can I ask myself?",
+            )
+        self.assertFalse(TutorQuestion.objects.exists())
+
+    def test_suspended_users_cannot_ask_or_answer(self):
+        asker = self.create_adult_student()
+        asker.is_active = False
+        asker.is_suspended = True
+        asker.save(update_fields=("is_active", "is_suspended", "updated_at"))
+        with self.assertRaises(TutorQuestionError):
+            create_tutor_question(
+                tutor_id=self.tutor.pk,
+                asker=asker,
+                subject=self.subject,
+                question="Can I still ask?",
+            )
+
+        question = self.create_question(
+            self.create_adult_student("community.other.adult.questioner@example.com")
+        )
+        self.tutor_user.is_active = False
+        self.tutor_user.is_suspended = True
+        self.tutor_user.save(
+            update_fields=("is_active", "is_suspended", "updated_at")
+        )
+        with self.assertRaises(TutorQuestionError):
+            answer_tutor_question(
+                question_id=question.pk,
+                tutor_user=self.tutor_user,
+                answer="I cannot answer while suspended.",
+            )
+
+    def test_only_profile_tutor_can_answer_or_edit(self):
+        asker = self.create_adult_student()
+        question = self.create_question(asker)
+        another_tutor = User.objects.create_user(
+            email="community.other.tutor@example.com",
+            role=User.Role.TUTOR,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        with self.assertRaises(TutorQuestionError):
+            answer_tutor_question(
+                question_id=question.pk,
+                tutor_user=another_tutor,
+                answer="An answer.",
+            )
+        with self.assertRaises(TutorQuestionError):
+            answer_tutor_question(
+                question_id=question.pk,
+                tutor_user=asker,
+                answer="An answer.",
+            )
+
+        answered = answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="I use worked examples.",
+        )
+        answered_at = answered.answered_at
+        edited = answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="I use worked examples and practice questions.",
+        )
+        self.assertEqual(edited.answer, "I use worked examples and practice questions.")
+        self.assertEqual(edited.answered_at, answered_at)
+
+    def test_contact_details_and_links_are_rejected_in_questions_and_answers(self):
+        asker = self.create_adult_student()
+        for content in (
+            "Email me at learner@example.com",
+            "Call 07700 900123",
+            "Visit https://example.com",
+        ):
+            with self.subTest(content=content):
+                with self.assertRaises(TutorQuestionError):
+                    create_tutor_question(
+                        tutor_id=self.tutor.pk,
+                        asker=asker,
+                        subject=self.subject,
+                        question=content,
+                    )
+
+        question = self.create_question(asker)
+        for content in (
+            "Email me at tutor@example.com",
+            "Call 07700 900123",
+            "Visit example.com",
+        ):
+            with self.subTest(content=content):
+                with self.assertRaises(TutorQuestionError):
+                    answer_tutor_question(
+                        question_id=question.pk,
+                        tutor_user=self.tutor_user,
+                        answer=content,
+                    )
+        self.assertFalse(question.answer)
+
+    def test_question_rate_limit_is_shared_by_the_database_counter(self):
+        asker = self.create_adult_student()
+        for index in range(QUESTION_LIMIT_PER_HOUR):
+            create_tutor_question(
+                tutor_id=self.tutor.pk,
+                asker=asker,
+                subject=self.subject,
+                question=f"Question number {index}.",
+            )
+        with self.assertRaises(TutorQuestionError):
+            create_tutor_question(
+                tutor_id=self.tutor.pk,
+                asker=asker,
+                subject=self.subject,
+                question="One question too many.",
+            )
+        self.assertEqual(TutorQuestion.objects.count(), QUESTION_LIMIT_PER_HOUR)
+
+    def test_visibility_unanswered_private_answered_public_and_hidden_private(self):
+        asker = self.create_adult_student()
+        question = self.create_question(asker)
+        self.client.logout()
+        response = self.client.get(self.page_url())
+        self.assertNotContains(response, question.question)
+
+        self.client.force_login(asker)
+        self.assertContains(self.client.get(self.page_url()), question.question)
+        self.client.force_login(self.staff)
+        self.assertContains(self.client.get(self.page_url()), question.question)
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="Practice makes progress.",
+        )
+        self.client.logout()
+        self.assertContains(self.client.get(self.page_url()), question.question)
+        self.assertContains(self.client.get(self.page_url()), "Practice makes progress.")
+
+        question.hidden = True
+        question.save(update_fields=("hidden", "updated_at"))
+        self.assertNotContains(self.client.get(self.page_url()), question.question)
+        self.client.force_login(asker)
+        self.assertContains(self.client.get(self.page_url()), question.question)
+        self.client.force_login(self.staff)
+        self.assertContains(self.client.get(self.page_url()), "Hidden by staff")
+
+    def test_question_uses_minor_public_name_and_never_shows_picture(self):
+        child = self.create_student(
+            "community.public.minor@example.com",
+            timezone.localdate() - timedelta(days=12 * 365),
+        )
+        child.email_verified_at = timezone.now()
+        child.save(update_fields=("email_verified_at", "updated_at"))
+        parent = User.objects.create_user(
+            email="community.public.parent@example.com",
+            role=User.Role.PARENT,
+            password="Valid-password-123",
+            email_verified_at=timezone.now(),
+        )
+        ParentLink.objects.create(
+            student=child,
+            parent=parent,
+            status=ParentLink.Status.APPROVED,
+            decided_at=timezone.now(),
+            consent_given_at=timezone.now(),
+            consent_given_by=parent,
+        )
+        question = self.create_question(child)
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="We work through examples together.",
+        )
+        comment = CommunityComment.objects.create(
+            question=question,
+            author=child,
+            body="This helped me understand fractions.",
+        )
+        child.picture.name = "private/minor.png"
+        child.save(update_fields=("picture",))
+        response = self.client.get(self.page_url())
+        self.assertContains(response, "Casey")
+        self.assertNotContains(response, "Child")
+        self.assertNotContains(response, child.email)
+        self.assertNotContains(response, "profile_picture")
+        self.assertContains(response, comment.body)
+
+    def test_questions_can_be_reported_and_staff_can_hide_in_admin(self):
+        asker = self.create_adult_student()
+        question = self.create_question(asker)
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="I use examples.",
+        )
+        question.refresh_from_db()
+        self.client.force_login(
+            self.create_adult_student("community.question.reporter@example.com")
+        )
+        response = self.client.post(
+            reverse("community:report_question", args=(question.pk,)),
+            {
+                "category": Report.Category.OTHER,
+                "details": "This answer needs review.",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        report = Report.objects.get()
+        self.assertEqual(report.target, question)
+
+        self.client.force_login(self.staff)
+        admin_url = reverse("admin:community_tutorquestion_change", args=(question.pk,))
+        response = self.client.post(
+            admin_url,
+            {
+                "tutor": question.tutor_id,
+                "asker": question.asker_id,
+                "subject": question.subject_id,
+                "question": question.question,
+                "answer": question.answer,
+                "answered_at_0": question.answered_at.strftime("%Y-%m-%d"),
+                "answered_at_1": question.answered_at.strftime("%H:%M:%S"),
+                "created_at_0": question.created_at.strftime("%Y-%m-%d"),
+                "created_at_1": question.created_at.strftime("%H:%M:%S"),
+                "updated_at_0": question.updated_at.strftime("%Y-%m-%d"),
+                "updated_at_1": question.updated_at.strftime("%H:%M:%S"),
+                "hidden": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        question.refresh_from_db()
+        self.assertTrue(question.hidden)
+
+
+class CommunityContentTests(CommunityFixtureMixin, TestCase):
+    def create_adult(self, email):
+        user = User.objects.create_user(
+            email=email,
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
+            first_name="Adult",
+            last_name="Member",
+            email_verified_at=timezone.now(),
+        )
+        user.student_profile.date_of_birth = (
+            timezone.localdate() - timedelta(days=24 * 365)
+        )
+        user.student_profile.save(update_fields=("date_of_birth",))
+        return user
+
+    def create_answered_question(self, asker=None):
+        asker = asker or self.create_adult("community.comment.asker@example.com")
+        question = create_tutor_question(
+            tutor_id=self.tutor.pk,
+            asker=asker,
+            subject=self.subject,
+            question="How do you teach fractions?",
+        )
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="We use practical examples.",
+        )
+        question.refresh_from_db()
+        return question
+
+    def test_comments_require_answered_questions_and_replies_are_one_level(self):
+        author = self.create_adult("community.comment.author@example.com")
+        question = self.create_answered_question()
+        root = create_comment(
+            question_id=question.pk,
+            author=author,
+            body="This was helpful.",
+        )
+        reply_author = self.create_adult("community.comment.reply@example.com")
+        reply = create_comment(
+            question_id=question.pk,
+            author=reply_author,
+            parent_id=root.pk,
+            body="I agree.",
+        )
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                question_id=question.pk,
+                author=author,
+                parent_id=reply.pk,
+                body="A reply to a reply.",
+            )
+
+        other_question = self.create_answered_question(
+            self.create_adult("community.comment.other.asker@example.com")
+        )
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                question_id=other_question.pk,
+                author=author,
+                parent_id=root.pk,
+                body="Wrong thread.",
+            )
+
+        unanswered = create_tutor_question(
+            tutor_id=self.tutor.pk,
+            asker=author,
+            subject=self.subject,
+            question="A question without an answer.",
+        )
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                question_id=unanswered.pk,
+                author=author,
+                body="Cannot comment yet.",
+            )
+
+        invalid_reply = CommunityComment(
+            question=question,
+            author=author,
+            parent=reply,
+            body="Too deep.",
+        )
+        with self.assertRaises(ValidationError):
+            invalid_reply.full_clean()
+
+    def test_unlinked_minors_and_suspended_users_cannot_post_comments(self):
+        question = self.create_answered_question()
+        self.reporter.email_verified_at = timezone.now()
+        self.reporter.save(update_fields=("email_verified_at",))
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                question_id=question.pk,
+                author=self.reporter,
+                body="An unlinked minor comment.",
+            )
+
+        suspended = self.create_adult("community.comment.suspended@example.com")
+        suspended.is_active = False
+        suspended.is_suspended = True
+        suspended.save(update_fields=("is_active", "is_suspended", "updated_at"))
+        with self.assertRaises(TutorQuestionError):
+            create_comment(
+                question_id=question.pk,
+                author=suspended,
+                body="A suspended comment.",
+            )
+
+    def test_author_deletion_keeps_placeholder_when_replies_exist_and_safe_redirects(self):
+        author = self.create_adult("community.comment.delete@example.com")
+        reply_author = self.create_adult("community.comment.delete.reply@example.com")
+        question = self.create_answered_question()
+        parent = create_comment(
+            question_id=question.pk,
+            author=author,
+            body="Remove this parent comment.",
+        )
+        reply = create_comment(
+            question_id=question.pk,
+            author=reply_author,
+            parent_id=parent.pk,
+            body="Keep this reply.",
+        )
+        delete_url = reverse("community:delete_comment", args=(parent.pk,))
+        self.client.force_login(author)
+        self.assertEqual(self.client.get(delete_url).status_code, 405)
+        response = self.client.post(
+            delete_url,
+            {"next": "https://attacker.example/"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"],
+            reverse("community:tutor_questions", args=(self.tutor.public_id,)),
+        )
+        parent.refresh_from_db()
+        self.assertTrue(parent.deleted)
+        self.assertEqual(parent.body, "")
+        self.assertIsNone(parent.author_id)
+        self.assertTrue(CommunityComment.objects.filter(pk=reply.pk).exists())
+
+        standalone = create_comment(
+            question_id=question.pk,
+            author=author,
+            body="Remove this comment.",
+        )
+        response = self.client.post(
+            reverse("community:delete_comment", args=(standalone.pk,)),
+            {"next": reverse("community:contact")},
+        )
+        self.assertEqual(response["Location"], reverse("community:contact"))
+        self.assertFalse(CommunityComment.objects.filter(pk=standalone.pk).exists())
+
+    def test_reactions_toggle_switch_remove_and_are_unique(self):
+        user = self.create_adult("community.reaction.user@example.com")
+        question = self.create_answered_question()
+        url = reverse(
+            "community:toggle_reaction",
+            args=("question", question.pk),
+        )
+        self.client.force_login(user)
+        response = self.client.post(
+            url,
+            {"reaction": Reaction.Kind.LIKE, "next": "https://evil.example"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"],
+            reverse("community:tutor_questions", args=(self.tutor.public_id,)),
+        )
+        reaction = Reaction.objects.get(user=user)
+        self.assertEqual(reaction.reaction, Reaction.Kind.LIKE)
+
+        self.client.post(url, {"reaction": Reaction.Kind.LIKE})
+        self.assertFalse(Reaction.objects.filter(user=user).exists())
+        self.client.post(url, {"reaction": Reaction.Kind.LIKE})
+        self.client.post(url, {"reaction": Reaction.Kind.DISLIKE})
+        self.assertEqual(Reaction.objects.filter(user=user).count(), 1)
+        self.assertEqual(
+            Reaction.objects.get(user=user).reaction,
+            Reaction.Kind.DISLIKE,
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Reaction.objects.create(
+                    user=user,
+                    target=question,
+                    reaction=Reaction.Kind.LIKE,
+                )
+        self.client.post(url, {"reaction": Reaction.Kind.DISLIKE})
+        self.assertFalse(Reaction.objects.filter(user=user).exists())
+
+        comment = create_comment(
+            question_id=question.pk,
+            author=user,
+            body="A comment to react to.",
+        )
+        self.client.post(
+            reverse("community:toggle_reaction", args=("comment", comment.pk)),
+            {"reaction": Reaction.Kind.LIKE},
+        )
+        reaction = Reaction.objects.get(user=user)
+        self.assertEqual(reaction.target, comment)
+
+    def test_hidden_comments_can_be_reported_and_are_hidden_from_the_public(self):
+        asker = self.create_adult("community.comment.hidden.asker@example.com")
+        commenter = self.create_adult("community.comment.hidden.author@example.com")
+        reporter = self.create_adult("community.comment.hidden.reporter@example.com")
+        question = self.create_answered_question(asker)
+        comment = create_comment(
+            question_id=question.pk,
+            author=commenter,
+            body="A comment for moderation.",
+        )
+        self.client.force_login(reporter)
+        response = self.client.post(
+            reverse("community:report_comment", args=(comment.pk,)),
+            {
+                "category": Report.Category.OTHER,
+                "details": "Please review this comment.",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Report.objects.get().target, comment)
+
+        self.client.force_login(self.staff)
+        admin_url = reverse("admin:community_communitycomment_change", args=(comment.pk,))
+        response = self.client.post(
+            admin_url,
+            {
+                "question": comment.question_id,
+                "author": comment.author_id,
+                "parent": "",
+                "body": comment.body,
+                "deleted": "",
+                "hidden": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        comment.refresh_from_db()
+        self.assertTrue(comment.hidden)
+
+        self.client.logout()
+        response = self.client.get(
+            reverse("community:tutor_questions", args=(self.tutor.public_id,))
+        )
+        self.assertNotContains(response, comment.body)
+        self.client.force_login(commenter)
+        self.assertContains(
+            self.client.get(
+                reverse("community:tutor_questions", args=(self.tutor.public_id,))
+            ),
+            "Hidden by staff",
+        )
+        self.client.force_login(reporter)
+        self.assertEqual(
+            self.client.get(
+                reverse("community:report_comment", args=(comment.pk,))
+            ).status_code,
+            404,
+        )
+
+    def test_comment_and_reaction_queries_do_not_grow_with_comment_count(self):
+        asker = self.create_adult("community.comment.query.asker@example.com")
+        author = self.create_adult("community.comment.query.author@example.com")
+        question = self.create_answered_question(asker)
+        first = create_comment(
+            question_id=question.pk,
+            author=author,
+            body="First comment.",
+        )
+        Reaction.objects.create(
+            user=asker,
+            target=question,
+            reaction=Reaction.Kind.LIKE,
+        )
+        Reaction.objects.create(
+            user=asker,
+            target=first,
+            reaction=Reaction.Kind.LIKE,
+        )
+        self.client.force_login(asker)
+        page_url = reverse(
+            "community:tutor_questions",
+            args=(self.tutor.public_id,),
+        )
+        with CaptureQueriesContext(connection) as one_item:
+            self.client.get(page_url)
+
+        for index in range(8):
+            comment = create_comment(
+                question_id=question.pk,
+                author=author,
+                body=f"Another comment {index}.",
+            )
+            Reaction.objects.create(
+                user=asker,
+                target=comment,
+                reaction=Reaction.Kind.DISLIKE,
+            )
+        with CaptureQueriesContext(connection) as many_items:
+            self.client.get(page_url)
+
+        self.assertEqual(len(one_item), len(many_items))
 
 
 class ReportSubmissionTests(CommunityFixtureMixin, TestCase):

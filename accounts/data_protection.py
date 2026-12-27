@@ -9,11 +9,17 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from bookings.models import Lesson
-from community.models import Report
+from community.models import (
+    CommunityComment,
+    ContactEnquiry,
+    Reaction,
+    Report,
+    TutorQuestion,
+)
 from tutors.models import (
     Education,
     Favourite,
@@ -137,7 +143,11 @@ def _user_export(user):
         },
         "parent_links": [],
         "lessons": [],
+        "tutor_questions": [],
+        "comments": [],
+        "reactions": [],
         "legal_acceptances": [],
+        "contact_enquiries": [],
         "uploads": [],
     }
     if hasattr(user, "student_profile"):
@@ -204,12 +214,70 @@ def _user_export(user):
             }
         )
 
+    questions = (
+        TutorQuestion.objects.filter(Q(asker=user) | Q(tutor__user=user))
+        .select_related("subject", "tutor__user")
+        .order_by("-created_at", "-pk")
+    )
+    for question in questions:
+        asked_by_user = question.asker_id == user.pk
+        data["tutor_questions"].append(
+            {
+                "subject": question.subject.name,
+                "question": question.question if asked_by_user else "",
+                "answer": question.answer,
+                "answered_at": _serializable(question.answered_at),
+                "hidden": question.hidden,
+                "created_at": _serializable(question.created_at),
+            }
+        )
+
+    for comment in (
+        CommunityComment.objects.filter(author=user)
+        .select_related("question__subject")
+        .order_by("created_at", "pk")
+    ):
+        data["comments"].append(
+            {
+                "subject": comment.question.subject.name,
+                "body": comment.body,
+                "deleted": comment.deleted,
+                "is_reply": comment.parent_id is not None,
+                "created_at": _serializable(comment.created_at),
+            }
+        )
+
+    for reaction in Reaction.objects.filter(user=user).select_related(
+        "target_content_type",
+    ):
+        data["reactions"].append(
+            {
+                "target_type": reaction.target_content_type.model,
+                "reaction": reaction.reaction,
+                "created_at": _serializable(reaction.created_at),
+            }
+        )
+
     for acceptance in LegalAcceptance.objects.filter(user=user):
         data["legal_acceptances"].append(
             {
                 "terms_version": acceptance.terms_version,
                 "privacy_version": acceptance.privacy_version,
                 "accepted_at": _serializable(acceptance.accepted_at),
+            }
+        )
+
+    for enquiry in ContactEnquiry.objects.filter(
+        email__iexact=user.email,
+    ).order_by("created_at", "pk"):
+        data["contact_enquiries"].append(
+            {
+                "name": enquiry.name,
+                "email": enquiry.email,
+                "subject": enquiry.subject,
+                "message": enquiry.message,
+                "created_at": _serializable(enquiry.created_at),
+                "handled": enquiry.handled,
             }
         )
 
@@ -387,6 +455,7 @@ def _anonymize_user(user):
     ).update(consent_given_by=None, consent_withdrawn_by=None, updated_at=now)
     Report.objects.filter(reporter=user).update(reporter=None)
     Report.objects.filter(handled_by=user).update(handled_by=None)
+    ContactEnquiry.objects.filter(email__iexact=user.email).delete()
     LegalAcceptance.objects.filter(Q(user=user) | Q(accepted_by=user)).update(
         user=None,
         accepted_by=None,
@@ -409,6 +478,35 @@ def _anonymize_user(user):
         parent_profile = user.parent_profile
         parent_profile.link_code = generate_parent_link_code()
         parent_profile.save(update_fields=("link_code", "updated_at"))
+
+    TutorQuestion.objects.filter(asker=user).update(
+        asker=None,
+        question="[Question removed after account deletion.]",
+        answer="",
+        answered_at=None,
+        hidden=True,
+    )
+    TutorQuestion.objects.filter(tutor__user=user).update(
+        answer="",
+        answered_at=None,
+        hidden=True,
+    )
+    Reaction.objects.filter(user=user).delete()
+    for comment in CommunityComment.objects.filter(author=user).annotate(
+        has_replies=Exists(
+            CommunityComment.objects.filter(parent_id=OuterRef("pk"))
+        ),
+    ):
+        comment.reactions.all().delete()
+        if comment.has_replies:
+            comment.author = None
+            comment.body = ""
+            comment.deleted = True
+            comment.save(
+                update_fields=("author", "body", "deleted", "updated_at")
+            )
+        else:
+            comment.delete()
 
     try:
         tutor = user.tutor_profile

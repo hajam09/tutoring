@@ -1,22 +1,37 @@
+import hashlib
+import hmac
+import smtplib
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.mail import EmailMessage
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, F, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from accounts.services import get_approved_children
+from accounts.permissions import can_interact
 from bookings.models import Lesson
-from tutors.models import TutorProfile
+from tutors.models import Subject, TutorProfile, validate_public_tutor_text
 
-from .models import ModerationAuditEntry, Report
+from .models import (
+    ContactEnquiry,
+    CommunityComment,
+    ModerationAuditEntry,
+    Reaction,
+    Report,
+    SubmissionRateLimit,
+    TutorQuestion,
+)
 
 User = get_user_model()
 REPORT_LIMIT_PER_HOUR = 5
 REPORT_WINDOW = timedelta(hours=1)
+CONTACT_LIMIT_PER_HOUR = 5
+QUESTION_LIMIT_PER_HOUR = 5
 
 
 class ReportSubmissionError(Exception):
@@ -25,6 +40,387 @@ class ReportSubmissionError(Exception):
 
 class ModerationActionError(Exception):
     pass
+
+
+class ContactSubmissionError(Exception):
+    pass
+
+
+class ContactEmailError(Exception):
+    pass
+
+
+class TutorQuestionError(Exception):
+    pass
+
+
+def consume_submission_rate_limit(*, scope, key, limit, now=None):
+    now = now or timezone.now()
+    bucket_start = now.replace(minute=0, second=0, microsecond=0)
+    SubmissionRateLimit.objects.filter(
+        bucket_start__lt=now - timedelta(days=1),
+    ).delete()
+    digest = hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        f"{scope}:{key}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    bucket, _ = SubmissionRateLimit.objects.get_or_create(
+        scope=scope,
+        key_hash=digest,
+        bucket_start=bucket_start,
+    )
+    SubmissionRateLimit.objects.filter(pk=bucket.pk).update(count=F("count") + 1)
+    bucket.refresh_from_db(fields=("count",))
+    return bucket.count <= limit
+
+
+def _can_post(user):
+    return (
+        user.is_authenticated
+        and user.is_active
+        and not user.is_suspended
+        and can_interact(user)
+    )
+
+
+def question_visible_to_user(question, user):
+    if (
+        not question.hidden
+        and question.answer
+        and question.answered_at
+        and TutorProfile.objects.publicly_visible()
+        .filter(pk=question.tutor_id)
+        .exists()
+    ):
+        return True
+    return bool(
+        user.is_authenticated
+        and (
+            question.asker_id == user.pk
+            or question.tutor.user_id == user.pk
+            or (user.is_active and user.is_staff)
+        )
+    )
+
+
+def comment_visible_to_user(comment, user):
+    question_is_public = (
+        not comment.question.hidden
+        and bool(comment.question.answer)
+        and comment.question.answered_at is not None
+        and TutorProfile.objects.publicly_visible()
+        .filter(pk=comment.question.tutor_id)
+        .exists()
+    )
+    if question_is_public and not comment.hidden:
+        return True
+    return bool(
+        user.is_authenticated
+        and (
+            comment.author_id == user.pk
+            or comment.question.asker_id == user.pk
+            or comment.question.tutor.user_id == user.pk
+            or (user.is_active and user.is_staff)
+        )
+    )
+
+
+def comment_can_be_reported(comment, user):
+    return not comment.deleted and comment_visible_to_user(comment, user)
+
+
+def create_tutor_question(*, tutor_id, asker, subject, question):
+    if not _can_post(asker):
+        raise TutorQuestionError("You cannot post a question at this time.")
+    if subject is None or not Subject.objects.filter(pk=subject.pk, active=True).exists():
+        raise TutorQuestionError("Choose an active subject.")
+    if asker.role == User.Role.TUTOR and asker.tutor_profile.pk == tutor_id:
+        raise TutorQuestionError("You cannot ask a question on your own profile.")
+    question = (question or "").strip()
+    if not question or len(question) > 3000:
+        raise TutorQuestionError("Enter a question of up to 3000 characters.")
+    try:
+        validate_public_tutor_text(question)
+    except ValidationError as error:
+        raise TutorQuestionError(
+            "Do not include personal information, email addresses, phone numbers or links."
+        ) from error
+
+    with transaction.atomic():
+        tutor = (
+            TutorProfile.objects.select_for_update()
+            .filter(pk=tutor_id)
+            .first()
+        )
+        if (
+            tutor is None
+            or not TutorProfile.objects.publicly_visible().filter(pk=tutor_id).exists()
+        ):
+            raise TutorQuestionError("This tutor profile is not available.")
+        if not consume_submission_rate_limit(
+            scope="tutor_question_user",
+            key=str(asker.pk),
+            limit=QUESTION_LIMIT_PER_HOUR,
+        ):
+            raise TutorQuestionError(
+                "You have reached the question limit. Please try again later."
+            )
+        return TutorQuestion.objects.create(
+            tutor=tutor,
+            asker=asker,
+            subject=subject,
+            question=question,
+        )
+
+
+def create_comment(*, question_id, author, body, parent_id=None):
+    if not _can_post(author):
+        raise TutorQuestionError("You cannot post a comment at this time.")
+    body = (body or "").strip()
+    if not body or len(body) > 2000:
+        raise TutorQuestionError("Enter a comment of up to 2000 characters.")
+    if parent_id is not None:
+        try:
+            parent_id = int(parent_id)
+        except (TypeError, ValueError) as error:
+            raise TutorQuestionError("Choose a valid comment to reply to.") from error
+    try:
+        validate_public_tutor_text(body)
+    except ValidationError as error:
+        raise TutorQuestionError(
+            "Do not include personal information, email addresses, phone numbers or links."
+        ) from error
+
+    with transaction.atomic():
+        question = (
+            TutorQuestion.objects.select_for_update()
+            .filter(
+                pk=question_id,
+                hidden=False,
+                answer__gt="",
+                answered_at__isnull=False,
+                tutor__in=TutorProfile.objects.publicly_visible().values("pk"),
+            )
+            .first()
+        )
+        if question is None:
+            raise TutorQuestionError("Comments are only available on public answers.")
+        parent = None
+        if parent_id is not None:
+            parent = (
+                CommunityComment.objects.select_for_update()
+                .filter(
+                    pk=parent_id,
+                    question=question,
+                    parent__isnull=True,
+                    hidden=False,
+                    deleted=False,
+                )
+                .first()
+            )
+            if parent is None:
+                raise TutorQuestionError(
+                    "Replies must be attached to a visible top-level comment."
+                )
+        return CommunityComment.objects.create(
+            question=question,
+            author=author,
+            parent=parent,
+            body=body,
+        )
+
+
+class CommentActionError(Exception):
+    pass
+
+
+def delete_comment(*, comment_id, author):
+    with transaction.atomic():
+        comment = (
+            CommunityComment.objects.select_for_update()
+            .filter(pk=comment_id, author=author)
+            .first()
+        )
+        if comment is None:
+            raise CommentActionError("Comment not found.")
+        comment.reactions.all().delete()
+        if comment.replies.exists():
+            comment.body = ""
+            comment.author = None
+            comment.deleted = True
+            comment.save(
+                update_fields=("body", "author", "deleted", "updated_at")
+            )
+        else:
+            comment.delete()
+        return comment
+
+
+class ReactionError(Exception):
+    pass
+
+
+def _reaction_target_is_public(target):
+    if isinstance(target, TutorQuestion):
+        return (
+            not target.hidden
+            and bool(target.answer)
+            and target.answered_at is not None
+            and TutorProfile.objects.publicly_visible()
+            .filter(pk=target.tutor_id)
+            .exists()
+        )
+    if isinstance(target, CommunityComment):
+        return (
+            not target.hidden
+            and not target.deleted
+            and not target.question.hidden
+            and bool(target.question.answer)
+            and target.question.answered_at is not None
+            and TutorProfile.objects.publicly_visible()
+            .filter(pk=target.question.tutor_id)
+            .exists()
+        )
+    return False
+
+
+def toggle_reaction(*, user, target, reaction_kind):
+    if not _can_post(user):
+        raise ReactionError("You cannot react at this time.")
+    if reaction_kind not in Reaction.Kind.values:
+        raise ReactionError("Choose a valid reaction.")
+
+    with transaction.atomic():
+        if isinstance(target, TutorQuestion):
+            target = (
+                TutorQuestion.objects.select_for_update()
+                .select_related("tutor__user")
+                .filter(pk=target.pk)
+                .first()
+            )
+        elif isinstance(target, CommunityComment):
+            target = (
+                CommunityComment.objects.select_for_update()
+                .select_related(
+                    "question__tutor__user",
+                    "question__asker",
+                )
+                .filter(pk=target.pk)
+                .first()
+            )
+        else:
+            raise ReactionError("This content does not support reactions.")
+        if target is None or not _reaction_target_is_public(target):
+            raise ReactionError("Reactions are only available on public content.")
+
+        content_type = ContentType.objects.get_for_model(target)
+        existing = (
+            Reaction.objects.select_for_update()
+            .filter(
+                user=user,
+                target_content_type=content_type,
+                target_object_id=target.pk,
+            )
+            .first()
+        )
+        if existing is not None:
+            if existing.reaction == reaction_kind:
+                existing.delete()
+                return None
+            existing.reaction = reaction_kind
+            existing.save(update_fields=("reaction", "updated_at"))
+            return existing
+        reaction, created = Reaction.objects.get_or_create(
+            user=user,
+            target_content_type=content_type,
+            target_object_id=target.pk,
+            defaults={"reaction": reaction_kind},
+        )
+        if created:
+            return reaction
+        if reaction.reaction == reaction_kind:
+            reaction.delete()
+            return None
+        reaction.reaction = reaction_kind
+        reaction.save(update_fields=("reaction", "updated_at"))
+        return reaction
+
+
+def answer_tutor_question(*, question_id, tutor_user, answer):
+    if (
+        not _can_post(tutor_user)
+        or tutor_user.role != User.Role.TUTOR
+    ):
+        raise TutorQuestionError("You cannot answer questions at this time.")
+    answer = (answer or "").strip()
+    if len(answer) > 3000:
+        raise TutorQuestionError("Answers cannot exceed 3000 characters.")
+    try:
+        validate_public_tutor_text(answer)
+    except ValidationError as error:
+        raise TutorQuestionError(
+            "Do not include email addresses, phone numbers or links."
+        ) from error
+
+    with transaction.atomic():
+        question = (
+            TutorQuestion.objects.select_for_update()
+            .filter(pk=question_id, tutor__user=tutor_user)
+            .first()
+        )
+        if question is None:
+            raise TutorQuestionError("Question not found.")
+        was_answered = bool(question.answer)
+        if answer and not was_answered:
+            question.answered_at = timezone.now()
+        elif not answer:
+            question.answered_at = None
+        question.answer = answer
+        question.save(update_fields=("answer", "answered_at", "updated_at"))
+        return question
+
+
+def submit_contact_enquiry(*, name, email, subject, message):
+    recipients = list(
+        User.objects.filter(is_active=True, is_staff=True)
+        .exclude(email="")
+        .order_by("pk")
+        .values_list("email", flat=True)
+    )
+    if not recipients:
+        raise ContactSubmissionError(
+            "Contact enquiries cannot be delivered because no staff recipients are configured."
+        )
+
+    enquiry = ContactEnquiry.objects.create(
+        name=name.strip(),
+        email=email.strip().lower(),
+        subject=subject.strip(),
+        message=message.strip(),
+    )
+    email_message = EmailMessage(
+        subject="New contact enquiry",
+        body=(
+            f"Name: {enquiry.name}\n"
+            f"Email: {enquiry.email}\n"
+            f"Subject: {enquiry.subject}\n\n"
+            f"{enquiry.message}"
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=recipients,
+    )
+    try:
+        sent_count = email_message.send(fail_silently=False)
+    except (OSError, smtplib.SMTPException) as error:
+        raise ContactEmailError(
+            "The enquiry was saved, but staff could not be notified by email."
+        ) from error
+    if sent_count != 1:
+        raise ContactEmailError(
+            "The enquiry was saved, but staff could not be notified by email."
+        )
+    return enquiry
 
 
 def _send_safeguarding_report_email(report_id, recipients):
@@ -44,6 +440,10 @@ def _send_safeguarding_report_email(report_id, recipients):
 def report_target_is_allowed(reporter, target):
     if isinstance(target, TutorProfile):
         return TutorProfile.objects.publicly_visible().filter(pk=target.pk).exists()
+    if isinstance(target, TutorQuestion):
+        return question_visible_to_user(target, reporter)
+    if isinstance(target, CommunityComment):
+        return comment_can_be_reported(target, reporter)
     if not isinstance(target, User) or target.pk == reporter.pk:
         return False
     reporter_shared = (

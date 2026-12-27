@@ -1,0 +1,24 @@
+<div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+    <span aria-label="Likes">{{ like_count }} likes</span>
+    <span aria-label="Dislikes">{{ dislike_count }} dislikes</span>
+    {% if can_react %}
+        <form method="post"
+              action="{% url 'community:toggle_reaction' target_type target_id %}"
+              class="d-flex gap-2">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="btn btn-sm btn-outline-primary"
+                    type="submit"
+                    name="reaction"
+                    value="LIKE">
+                {% if viewer_reaction.reaction == "LIKE" %}Remove like{% else %}Like{% endif %}
+            </button>
+            <button class="btn btn-sm btn-outline-secondary"
+                    type="submit"
+                    name="reaction"
+                    value="DISLIKE">
+                {% if viewer_reaction.reaction == "DISLIKE" %}Remove dislike{% else %}Dislike{% endif %}
+            </button>
+        </form>
+    {% endif %}
+</div>

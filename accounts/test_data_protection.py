@@ -19,7 +19,13 @@ from accounts.models import (
     LegalAcceptance,
     ParentLink,
 )
-from community.models import Report
+from community.models import (
+    CommunityComment,
+    ContactEnquiry,
+    Reaction,
+    Report,
+    TutorQuestion,
+)
 from bookings.models import Lesson
 from tutors.models import BadgeType, Subject, TutorBadge, TutorQualification
 
@@ -252,6 +258,111 @@ class DataProtectionTests(TestCase):
         self.assertEqual(exported["account"]["email"], child.email)
         self.assertNotIn(other.email, response.content.decode("latin1"))
 
+    def test_contact_enquiries_are_exported_by_email_and_deleted_with_the_account(self):
+        user = self.make_user("contact-export@example.com", User.Role.STUDENT)
+        enquiry = ContactEnquiry.objects.create(
+            name="Student Example",
+            email=user.email,
+            subject="A private question",
+            message="Please help with my account.",
+        )
+        ContactEnquiry.objects.create(
+            name="Another Person",
+            email="someone-else@example.com",
+            subject="Unrelated",
+            message="Do not export this.",
+        )
+        self.client.force_login(user)
+        response = self.client.post(
+            reverse("accounts:export_data"),
+            {"password": "Valid-password-123"},
+        )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            exported = json.loads(archive.read("account-data.json"))
+        self.assertEqual(
+            [item["subject"] for item in exported["contact_enquiries"]],
+            [enquiry.subject],
+        )
+
+        deletion_request = DeletionRequest.objects.create(user=user)
+        admin = User.objects.create_superuser(
+            email="contact-export-admin@example.com",
+            password="Valid-password-123",
+        )
+        from accounts.data_protection import review_deletion_request
+
+        review_deletion_request(
+            deletion_request.pk,
+            admin,
+            DeletionRequest.Status.APPROVED,
+        )
+        self.assertFalse(
+            ContactEnquiry.objects.filter(email__iexact=user.email).exists()
+        )
+
+    def test_tutor_questions_are_exported_only_for_the_account_owner(self):
+        student = self.make_user("question-export@example.com", User.Role.STUDENT)
+        other_student = self.make_user(
+            "other-question-export@example.com",
+            User.Role.STUDENT,
+        )
+        tutor = self.make_user("question-export-tutor@example.com", User.Role.TUTOR)
+        subject = Subject.objects.create(name="Question export subject")
+        own_question = TutorQuestion.objects.create(
+            tutor=tutor.tutor_profile,
+            asker=student,
+            subject=subject,
+            question="How do you teach fractions?",
+            answer="With practical examples.",
+            answered_at=timezone.now(),
+        )
+        own_comment = CommunityComment.objects.create(
+            question=own_question,
+            author=student,
+            body="My own question follow-up.",
+        )
+        Reaction.objects.create(
+            user=student,
+            target=own_question,
+            reaction=Reaction.Kind.LIKE,
+        )
+        Reaction.objects.create(
+            user=student,
+            target=own_comment,
+            reaction=Reaction.Kind.DISLIKE,
+        )
+        TutorQuestion.objects.create(
+            tutor=tutor.tutor_profile,
+            asker=other_student,
+            subject=subject,
+            question="Do not export another student's question.",
+        )
+        self.client.force_login(student)
+
+        response = self.client.post(
+            reverse("accounts:export_data"),
+            {"password": "Valid-password-123"},
+        )
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            json_data = archive.read("account-data.json").decode("utf-8")
+            exported = json.loads(json_data)
+        self.assertEqual(len(exported["tutor_questions"]), 1)
+        self.assertEqual(
+            exported["tutor_questions"][0]["question"],
+            own_question.question,
+        )
+        self.assertNotIn(
+            "Do not export another student's question.",
+            json_data,
+        )
+        self.assertEqual(len(exported["comments"]), 1)
+        self.assertEqual(
+            exported["comments"][0]["body"],
+            own_comment.body,
+        )
+        self.assertEqual(len(exported["reactions"]), 2)
+
     def test_parent_child_export_denies_adult_and_lapsed_links(self):
         parent, child, link = self.create_parent_child(age=16)
         self.client.force_login(parent)
@@ -378,6 +489,30 @@ class DataProtectionTests(TestCase):
             price_per_hour="35.00",
             amount="35.00",
         )
+        question = TutorQuestion.objects.create(
+            tutor=tutor.tutor_profile,
+            asker=child,
+            subject=subject,
+            question="Delete this child-authored question.",
+            answer="A tutor answer.",
+            answered_at=timezone.now(),
+        )
+        question_comment = CommunityComment.objects.create(
+            question=question,
+            author=child,
+            body="A comment to remove.",
+        )
+        reply = CommunityComment.objects.create(
+            question=question,
+            author=tutor,
+            parent=question_comment,
+            body="A reply which must keep its placeholder parent.",
+        )
+        Reaction.objects.create(
+            user=child,
+            target=question_comment,
+            reaction=Reaction.Kind.LIKE,
+        )
         deletion_request = DeletionRequest.objects.create(
             user=child,
             requested_by=parent,
@@ -388,6 +523,12 @@ class DataProtectionTests(TestCase):
             target_object_id=child.pk,
             category=Report.Category.SAFEGUARDING,
             details="Retained for staff safeguarding review.",
+        )
+        ContactEnquiry.objects.create(
+            name=child.get_full_name(),
+            email=child.email,
+            subject="Child account question",
+            message="Delete this personal enquiry with the account.",
         )
         admin = User.objects.create_superuser(
             email="admin@example.com",
@@ -412,6 +553,8 @@ class DataProtectionTests(TestCase):
         child.refresh_from_db()
         child.student_profile.refresh_from_db()
         lesson.refresh_from_db()
+        question.refresh_from_db()
+        question_comment.refresh_from_db()
         deletion_request.refresh_from_db()
         report.refresh_from_db()
         self.assertFalse(child.is_active)
@@ -421,10 +564,25 @@ class DataProtectionTests(TestCase):
         self.assertIsNone(child.student_profile.date_of_birth)
         self.assertFalse(Path(picture_path).exists())
         self.assertEqual(lesson.status, Lesson.Status.CANCELLED)
+        self.assertIsNone(question.asker_id)
+        self.assertEqual(
+            question.question,
+            "[Question removed after account deletion.]",
+        )
+        self.assertFalse(question.answer)
+        self.assertTrue(question.hidden)
+        self.assertTrue(question_comment.deleted)
+        self.assertEqual(question_comment.body, "")
+        self.assertIsNone(question_comment.author_id)
+        self.assertTrue(CommunityComment.objects.filter(pk=reply.pk).exists())
+        self.assertFalse(Reaction.objects.filter(user=child).exists())
         self.assertEqual(deletion_request.status, DeletionRequest.Status.APPROVED)
         self.assertIsNone(deletion_request.user_id)
         self.assertIsNone(report.reporter_id)
         self.assertEqual(report.details, "Retained for staff safeguarding review.")
+        self.assertFalse(
+            ContactEnquiry.objects.filter(email__iexact="child@example.com").exists()
+        )
 
     def test_tutor_deletion_removes_qualification_and_badge_files(self):
         tutor = self.make_user(

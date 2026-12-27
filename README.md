@@ -40,6 +40,18 @@ permission-checked URLs. After deploying this change, run
 out of `MEDIA_ROOT`. Do not configure a web server to serve the old
 `profile_pictures/` directory as public media.
 
+Contact enquiries are stored for staff follow-up and emailed to active staff
+accounts. The public form allows five submissions per IP address per hour.
+Staff can review and mark enquiries handled in the Django admin.
+
+Tutor questions are private until answered; answered questions are public
+unless hidden by permitted staff. Questions are included in the asker’s export,
+and deletion anonymizes and hides the asker’s question. A tutor’s own answer is
+included in that tutor’s export; deleting the tutor hides the question and
+removes the answer. Comments and reactions are included in the author’s export.
+Deletion removes the user’s reactions and comments, keeping a text-free
+placeholder when a deleted comment has replies.
+
 ## Proposed data-retention choices — please confirm
 
 - On approved deletion, deactivate the account, replace its identifying fields,
@@ -58,6 +70,9 @@ out of `MEDIA_ROOT`. Do not configure a web server to serve the old
   data was excluded and flagged for staff review, without retaining a link to
   the anonymised account. Downloaded export archives are not retained by the
   application.
+- Keep contact enquiries for staff follow-up until a retention period is
+  confirmed. They are included in a user's export when the enquiry email
+  matches their account email and are deleted with that account.
 
 ## Permissions
 

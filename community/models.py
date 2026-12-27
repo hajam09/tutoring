@@ -1,9 +1,12 @@
 from django.conf import settings
-from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+
+from accounts.models import BaseModel
+from tutors.models import Subject, TutorProfile
 
 
 class ImmutableAuditQuerySet(models.QuerySet):
@@ -80,6 +83,178 @@ class Report(models.Model):
 
     def __str__(self):
         return f"{self.get_category_display()} report #{self.pk}"
+
+
+class ContactEnquiry(models.Model):
+    name = models.CharField(max_length=120)
+    email = models.EmailField(max_length=254)
+    subject = models.CharField(max_length=200)
+    message = models.TextField(max_length=3000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    handled = models.BooleanField(default=False)
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="handled_contact_enquiries",
+    )
+    handled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("handled", "created_at", "pk")
+        permissions = [
+            ("review_contactenquiry", "Can review contact enquiries"),
+        ]
+
+    def __str__(self):
+        return f"Contact enquiry #{self.pk}: {self.subject}"
+
+
+class SubmissionRateLimit(models.Model):
+    scope = models.CharField(max_length=32)
+    key_hash = models.CharField(max_length=64)
+    bucket_start = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("scope", "key_hash", "bucket_start"),
+                name="unique_submission_rate_bucket",
+            )
+        ]
+
+
+class TutorQuestion(BaseModel):
+    reactions = GenericRelation(
+        "community.Reaction",
+        content_type_field="target_content_type",
+        object_id_field="target_object_id",
+        related_query_name="tutor_question",
+    )
+    tutor = models.ForeignKey(
+        TutorProfile,
+        on_delete=models.CASCADE,
+        related_name="community_questions",
+    )
+    asker = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tutor_questions",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.PROTECT,
+        related_name="tutor_questions",
+    )
+    question = models.TextField(max_length=3000)
+    answer = models.TextField(max_length=3000, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    hidden = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        indexes = [
+            models.Index(
+                fields=("tutor", "hidden", "created_at"),
+                name="tutor_question_visibility",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Question #{self.pk} for tutor {self.tutor_id}"
+
+
+class CommunityComment(BaseModel):
+    reactions = GenericRelation(
+        "community.Reaction",
+        content_type_field="target_content_type",
+        object_id_field="target_object_id",
+        related_query_name="community_comment",
+    )
+    question = models.ForeignKey(
+        TutorQuestion,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="community_comments",
+    )
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="replies",
+    )
+    body = models.TextField(max_length=2000)
+    hidden = models.BooleanField(default=False)
+    deleted = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        indexes = [
+            models.Index(
+                fields=("question", "parent", "created_at"),
+                name="community_comment_thread",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.parent_id and self.parent.parent_id:
+            raise ValidationError("Replies cannot have replies.")
+        if self.parent_id and self.parent.question_id != self.question_id:
+            raise ValidationError("A reply must belong to its parent's question.")
+
+    def __str__(self):
+        return f"Comment #{self.pk} on question {self.question_id}"
+
+
+class Reaction(models.Model):
+    class Kind(models.TextChoices):
+        LIKE = "LIKE", _("Like")
+        DISLIKE = "DISLIKE", _("Dislike")
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="community_reactions",
+    )
+    target_content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        related_name="community_reactions",
+    )
+    target_object_id = models.PositiveBigIntegerField()
+    target = GenericForeignKey("target_content_type", "target_object_id")
+    reaction = models.CharField(max_length=8, choices=Kind.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "target_content_type", "target_object_id"),
+                name="unique_user_reaction_per_target",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=("target_content_type", "target_object_id", "reaction"),
+                name="reaction_target_counts",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_reaction_display()} by {self.user_id}"
 
 
 class ModerationAuditEntry(models.Model):

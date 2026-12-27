@@ -5,10 +5,36 @@ from . import views
 app_name = "community"
 
 urlpatterns = [
+    path("contact/", views.contact_us, name="contact"),
+    path(
+        "tutors/<uuid:public_id>/questions/",
+        views.tutor_questions,
+        name="tutor_questions",
+    ),
     path(
         "report/tutor/<uuid:public_id>/",
         views.report_tutor,
         name="report_tutor",
+    ),
+    path(
+        "report/question/<int:question_id>/",
+        views.report_question,
+        name="report_question",
+    ),
+    path(
+        "report/comment/<int:comment_id>/",
+        views.report_comment,
+        name="report_comment",
+    ),
+    path(
+        "comments/<int:comment_id>/delete/",
+        views.delete_comment_view,
+        name="delete_comment",
+    ),
+    path(
+        "reactions/<str:target_type>/<int:target_id>/",
+        views.toggle_reaction_view,
+        name="toggle_reaction",
     ),
     path(
         "report/person/<int:user_id>/",

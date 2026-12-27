@@ -1,7 +1,142 @@
 from django.contrib import admin
 from django.db.models import Case, IntegerField, Value, When
+from django.utils import timezone
 
-from .models import ModerationAuditEntry, Report
+from .models import (
+    CommunityComment,
+    ContactEnquiry,
+    ModerationAuditEntry,
+    Report,
+    TutorQuestion,
+)
+
+
+@admin.register(ContactEnquiry)
+class ContactEnquiryAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "name", "email", "subject", "handled")
+    list_filter = ("handled", "created_at")
+    search_fields = ("name", "email", "subject", "message")
+    ordering = ("handled", "created_at", "pk")
+    readonly_fields = (
+        "name",
+        "email",
+        "subject",
+        "message",
+        "created_at",
+        "handled_by",
+        "handled_at",
+    )
+    fields = readonly_fields[:5] + ("handled",) + readonly_fields[5:]
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.review_contactenquiry")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        if obj.handled and obj.handled_at is None:
+            obj.handled_by = request.user
+            obj.handled_at = timezone.now()
+        elif not obj.handled:
+            obj.handled_by = None
+            obj.handled_at = None
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(TutorQuestion)
+class TutorQuestionAdmin(admin.ModelAdmin):
+    list_display = (
+        "created_at",
+        "tutor",
+        "asker",
+        "subject",
+        "answered_at",
+        "hidden",
+    )
+    list_filter = ("hidden", "answered_at", "created_at")
+    search_fields = ("question", "answer", "asker__email", "tutor__user__email")
+    ordering = ("-created_at", "-pk")
+    readonly_fields = (
+        "tutor",
+        "asker",
+        "subject",
+        "question",
+        "answer",
+        "answered_at",
+        "created_at",
+        "updated_at",
+    )
+    fields = readonly_fields + ("hidden",)
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(CommunityComment)
+class CommunityCommentAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "question", "author", "parent", "hidden", "deleted")
+    list_filter = ("hidden", "deleted", "created_at")
+    search_fields = ("body", "author__email", "question__question")
+    ordering = ("-created_at", "-pk")
+    readonly_fields = (
+        "question",
+        "author",
+        "parent",
+        "body",
+        "deleted",
+        "created_at",
+        "updated_at",
+    )
+    fields = readonly_fields + ("hidden",)
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Report)

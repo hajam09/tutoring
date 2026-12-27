@@ -1276,9 +1276,15 @@ URL_ACCESS_TABLE = {
     "payments:reverse": "payment_action",
     "community:report_tutor": "report_tutor",
     "community:report_person": "report_person",
+    "community:contact": "public",
+    "community:tutor_questions": "public",
     "community:staff_reports": "review_reports",
     "community:hide_profile": "moderate_accounts",
     "community:moderate_account": "moderate_accounts",
+    "community:report_question": "report_content",
+    "community:report_comment": "report_content",
+    "community:delete_comment": "comment_delete",
+    "community:toggle_reaction": "community_reaction",
 }
 
 
@@ -1457,6 +1463,16 @@ class TableDrivenPermissionsTests(TestCase):
             "community:report_person": {
                 "user_id": self.users["student"].pk,
             },
+            "community:tutor_questions": {
+                "public_id": self.booking_tutor.tutor_profile.public_id,
+            },
+            "community:report_question": {"question_id": 999999},
+            "community:report_comment": {"comment_id": 999999},
+            "community:delete_comment": {"comment_id": 999999},
+            "community:toggle_reaction": {
+                "target_type": "question",
+                "target_id": 999999,
+            },
             "community:hide_profile": {
                 "profile_id": self.booking_tutor.tutor_profile.pk,
             },
@@ -1524,6 +1540,16 @@ class TableDrivenPermissionsTests(TestCase):
             return self.client.post(
                 url,
                 {"action": "add", "next": reverse("tutors:search")},
+            )
+        if route_name == "community:delete_comment":
+            return self.client.post(url)
+        if route_name == "community:toggle_reaction":
+            return self.client.post(
+                url,
+                {
+                    "reaction": "LIKE",
+                    "next": reverse("community:contact"),
+                },
             )
         if route_name in {
             "accounts:decide_parent_link",
@@ -1637,6 +1663,17 @@ class TableDrivenPermissionsTests(TestCase):
                         self.assertEqual(response.status_code, 200)
                     elif policy == "report_person":
                         self.assertEqual(response.status_code, 403)
+                    elif policy == "report_content":
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "comment_delete":
+                        self.assertEqual(response.status_code, 404)
+                    elif policy == "community_reaction":
+                        expected_status = (
+                            403
+                            if user_kind in {"unverified", "unverified_parent"}
+                            else 404
+                        )
+                        self.assertEqual(response.status_code, expected_status)
                     elif policy == "deletion_review":
                         expected_status = 404 if user_kind == "admin" else 403
                         self.assertEqual(response.status_code, expected_status)
