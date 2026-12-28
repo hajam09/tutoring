@@ -18,8 +18,15 @@
                             {% if editable %}
                                 {{ cell.field }}
                             {% else %}
-                                <span aria-label="{{ row.day_label }}, {{ cell.period_label }}: {% if cell.is_available %}Available{% else %}Not available{% endif %}">
-                                    {% if cell.is_available %}Available{% else %}Not available{% endif %}
+                                <span class="availability-indicator {% if cell.is_available %}is-available{% else %}is-unavailable{% endif %}"
+                                      aria-label="{{ row.day_label }}, {{ cell.period_label }}: {% if cell.is_available %}Available{% else %}Not available{% endif %}">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                        {% if cell.is_available %}
+                                            <path d="m5 12 4 4L19 6"></path>
+                                        {% else %}
+                                            <path d="m6 6 12 12M18 6 6 18"></path>
+                                        {% endif %}
+                                    </svg>
                                 </span>
                             {% endif %}
                         </td>

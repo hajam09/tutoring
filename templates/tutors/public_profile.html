@@ -4,278 +4,334 @@
 {% block title %}{{ profile.user.public_name }} | Tutor profile{% endblock %}
 
 {% block content %}
-    <article>
-        <header class="mb-4">
-            {% if profile.user.picture %}
-                <img class="rounded-circle mb-3"
-                     src="{% url 'accounts:profile_picture' profile.user_id %}"
-                     alt="Tutor profile picture"
-                     width="128"
-                     height="128">
-            {% else %}
-                <img class="rounded-circle mb-3"
-                     src="{% static 'images/default-avatar.svg' %}"
-                     alt="Default profile picture"
-                     width="128"
-                     height="128">
-            {% endif %}
-            <h1>
-                {{ profile.user.public_name }}
-            </h1>
-            <p class="lead">{{ profile.summary }}</p>
-            {% include "tutors/_favourite_control.html" with tutor=profile %}
-            <a class="btn btn-primary mt-2"
-               href="{% url 'bookings:request_lesson' profile.public_id %}">
-                Request lesson
-            </a>
-            {% if user.is_authenticated and user.pk != profile.user_id %}
-                {% if user.role == "STUDENT" or user.role == "PARENT" %}
-                    <a class="btn btn-outline-primary mt-2"
-                       href="{% url 'community:start_tutor_conversation' profile.public_id %}">
-                        Message this tutor
-                    </a>
-                {% endif %}
-            {% endif %}
-            <a class="btn btn-outline-primary mt-2"
-               href="{% url 'community:tutor_questions' profile.public_id %}">
-                Questions and answers
-            </a>
-            {% if user.is_authenticated and user.pk != profile.user_id %}
-                <a class="btn btn-outline-secondary mt-2"
-                   href="{% url 'community:report_tutor' profile.public_id %}">
-                    Report this tutor profile
-                </a>
-            {% endif %}
+    <article class="tutor-public-profile">
+        <header class="surface-panel tutor-profile-hero mb-4">
+            <div class="row g-4 align-items-center">
+                <div class="col-12 col-lg-8">
+                    <div class="d-flex align-items-start gap-3">
+                        {% if profile.user.picture %}
+                            <img class="tutor-profile-avatar rounded-circle flex-shrink-0"
+                                 src="{% url 'accounts:profile_picture' profile.user_id %}"
+                                 alt="{{ profile.user.public_name }}’s profile picture"
+                                 width="96" height="96">
+                        {% else %}
+                            <img class="tutor-profile-avatar rounded-circle flex-shrink-0"
+                                 src="{% static 'images/default-avatar.svg' %}"
+                                 alt="Default profile picture"
+                                 width="96" height="96">
+                        {% endif %}
+                        <div class="tutor-profile-intro">
+                            <h1 class="h2 mb-2">{{ profile.user.public_name }}</h1>
+                            {% if profile.summary %}
+                                <p class="lead mb-3">{{ profile.summary }}</p>
+                            {% endif %}
+                            <ul class="tutor-profile-meta list-unstyled d-flex flex-wrap gap-2 gap-md-3 mb-0">
+                                {% if profile.review_count %}
+                                    <li>
+                                        <span class="fw-semibold">{{ profile.average_rating|floatformat:1 }} out of 5</span>
+                                        <span class="text-body-secondary">
+                                            · {{ profile.review_count }} review{{ profile.review_count|pluralize }}
+                                        </span>
+                                    </li>
+                                {% else %}
+                                    <li class="text-body-secondary">No reviews yet</li>
+                                {% endif %}
+                                {% if profile.teaches_online %}
+                                    <li>Online lessons</li>
+                                {% endif %}
+                                {% if profile.teaches_in_person %}
+                                    <li>In person{% if profile.town %} · {{ profile.town }}{% endif %}</li>
+                                {% endif %}
+                                {% if subject_offers %}
+                                    <li><strong>From £{{ lowest_price|floatformat:2 }} per hour</strong></li>
+                                {% endif %}
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12 col-lg-4">
+                    <div class="tutor-profile-actions d-grid gap-2">
+                        <a class="btn btn-primary"
+                           href="{% url 'bookings:request_lesson' profile.public_id %}">
+                            Request a lesson
+                        </a>
+                        {% if user.is_authenticated and user.pk != profile.user_id %}
+                            {% if user.role == "STUDENT" or user.role == "PARENT" %}
+                                <a class="btn btn-outline-primary"
+                                   href="{% url 'community:start_tutor_conversation' profile.public_id %}">
+                                    Message this tutor
+                                </a>
+                            {% endif %}
+                        {% endif %}
+                        {% include "tutors/_favourite_control.html" with tutor=profile %}
+                        <a class="btn btn-outline-secondary"
+                           href="{% url 'community:tutor_questions' profile.public_id %}">
+                            Questions and answers
+                        </a>
+                        {% if user.is_authenticated and user.pk != profile.user_id %}
+                            <a class="btn btn-link btn-sm"
+                               href="{% url 'community:report_tutor' profile.public_id %}">
+                                Report this tutor profile
+                            </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
         </header>
 
-        <section aria-labelledby="about-tutor-heading">
-            <h2 id="about-tutor-heading">About</h2>
-            <p>{{ profile.about|linebreaksbr }}</p>
-        </section>
-
-        <section class="mt-4" aria-labelledby="teaching-mode-heading">
-            <h2 id="teaching-mode-heading">Teaching</h2>
-            <ul>
-                {% if profile.teaches_online %}<li>Online</li>{% endif %}
-                {% if profile.teaches_in_person %}
-                    <li>In person in {{ profile.town }}</li>
+        <div class="row g-4">
+            <div class="col-12 col-lg-8">
+                {% if profile.about %}
+                    <section class="tutor-profile-section" aria-labelledby="about-tutor-heading">
+                        <h2 id="about-tutor-heading">About</h2>
+                        <p>{{ profile.about|linebreaksbr }}</p>
+                    </section>
                 {% endif %}
-            </ul>
-        </section>
 
-        {% if profile.teaching_features.all %}
-            <section class="mt-4" aria-labelledby="features-heading">
-                <h2 id="features-heading">Teaching features</h2>
-                <ul>
-                    {% for feature in profile.teaching_features.all %}
-                        <li>{{ feature.name }}</li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
-
-        {% if profile.education.all %}
-            <section class="mt-4" aria-labelledby="education-heading">
-                <h2 id="education-heading">Education</h2>
-                <ul>
-                    {% for entry in profile.education.all %}
-                        <li>
-                            {{ entry.qualification }} at {{ entry.school_name }}
-                            ({{ entry.start_date|date:"Y" }}&ndash;{% if entry.end_date %}
-                                {{ entry.end_date|date:"Y" }}
-                            {% else %}
-                                Present
-                            {% endif %})
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
-
-        {% if profile.qualifications.all %}
-            <section class="mt-4" aria-labelledby="qualifications-heading">
-                <h2 id="qualifications-heading">Qualifications</h2>
-                <ul>
-                    {% for qualification in profile.qualifications.all %}
-                        <li>
-                            {{ qualification.subject.name }}:
-                            {{ qualification.get_level_display }}{% if qualification.grade %}
-                                ({{ qualification.grade }})
-                            {% endif %}
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
-
-        {% include "tutors/_earned_badges.html" with badges_heading_id="public-badges-heading" %}
-
-        {% if subject_offers %}
-            <section class="mt-4" aria-labelledby="subjects-offered-heading">
-                <h2 id="subjects-offered-heading">Subjects offered</h2>
-                <p class="lead">From £{{ lowest_price|floatformat:2 }} per hour</p>
-                <ul>
-                    {% for offer in subject_offers %}
-                        <li>
-                            {{ offer.subject.name }}:
-                            {{ offer.get_level_display }} &mdash;
-                            £{{ offer.price_per_hour|floatformat:2 }} per hour
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
-
-        <section class="mt-4" aria-labelledby="availability-heading">
-            <h2 id="availability-heading">Weekly availability</h2>
-            {% if availability_is_set %}
-                {% include "tutors/_availability_grid.html" %}
-            {% else %}
-                <p>Availability not set</p>
-            {% endif %}
-        </section>
-
-        <section class="mt-4" aria-labelledby="reviews-heading">
-            <h2 id="reviews-heading">Reviews</h2>
-            {% if profile.review_count %}
-                <p>
-                    {{ profile.average_rating|floatformat:1 }} out of 5
-                    from {{ profile.review_count }} review{{ profile.review_count|pluralize }}
-                </p>
-            {% else %}
-                <p>No reviews yet</p>
-            {% endif %}
-
-            {% if can_review and not own_review %}
-                <form method="post"
-                      action="{% url 'community:submit_review' profile.public_id %}"
-                      class="card card-body mb-3">
-                    {% csrf_token %}
-                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                    <h3 class="h5">Write a review</h3>
-                    <p>Do not include personal information.</p>
-                    {% include "shared/form_fields.html" with form=review_form %}
-                    <button class="btn btn-primary" type="submit">Submit review</button>
-                </form>
-            {% endif %}
-
-            {% for review in reviews %}
-                <article class="card card-body mb-3">
-                    <div class="d-flex justify-content-between gap-3">
-                        <h3 class="h5 mb-1">
-                            {{ review.reviewer.public_name|default:"Former user" }}
-                        </h3>
-                        <strong>{{ review.rating }}/5</strong>
-                    </div>
-                    <p class="small text-muted">
-                        {{ review.created_at|date:"j M Y" }}
-                        {% if review.edited_at %}<span>(edited)</span>{% endif %}
-                        {% if review.hidden %}<span>(hidden by staff)</span>{% endif %}
-                    </p>
-                    <p>{{ review.text|linebreaksbr }}</p>
-
-                    {% if not review.hidden %}
-                        {% include "community/_reaction_controls.html" with target_type="review" target_id=review.pk viewer_reaction=review.viewer_reaction like_count=review.like_count dislike_count=review.dislike_count can_react=can_react %}
-                    {% endif %}
-
-                    {% if review.visible_comments %}
-                        <section class="mt-3" aria-label="Review comments">
-                            <h4 class="h6">Comments</h4>
-                            {% for comment in review.visible_comments %}
-                                {% if not comment.parent_id %}
-                                    {% include "community/_comment_item.html" with comment=comment review_id=review.pk is_reply=False can_comment=can_comment can_react=can_react %}
-                                    {% for reply in review.visible_comments %}
-                                        {% if reply.parent_id == comment.pk %}
-                                            {% include "community/_comment_item.html" with comment=reply review_id=review.pk is_reply=True can_comment=can_comment can_react=can_react %}
-                                        {% endif %}
-                                    {% endfor %}
-                                {% endif %}
+                {% if profile.teaching_features.all %}
+                    <section class="tutor-profile-section" aria-labelledby="features-heading">
+                        <h2 id="features-heading">Teaching approach</h2>
+                        <ul class="tutor-profile-feature-list">
+                            {% for feature in profile.teaching_features.all %}
+                                <li>{{ feature.name }}</li>
                             {% endfor %}
-                        </section>
-                    {% endif %}
+                        </ul>
+                    </section>
+                {% endif %}
 
-                    {% if can_comment and not review.hidden %}
-                        <form method="post"
-                              action="{% url 'community:add_review_comment' review.pk %}"
-                              class="mt-3">
-                            {% csrf_token %}
-                            <label class="form-label" for="review-comment-{{ review.pk }}">
-                                Add a comment
-                            </label>
-                            <textarea class="form-control"
-                                      id="review-comment-{{ review.pk }}"
-                                      name="body"
-                                      rows="3"
-                                      maxlength="2000"></textarea>
-                            <div class="form-text">
-                                Do not include personal information, email addresses, phone numbers or links.
-                            </div>
-                            <button class="btn btn-outline-primary mt-2" type="submit">
-                                Post comment
-                            </button>
-                        </form>
-                    {% endif %}
+                {% if profile.education.all %}
+                    <section class="tutor-profile-section" aria-labelledby="education-heading">
+                        <h2 id="education-heading">Education</h2>
+                        <ul class="list-group list-group-flush tutor-profile-list">
+                            {% for entry in profile.education.all %}
+                                <li class="list-group-item">
+                                    <strong>{{ entry.qualification }}</strong>
+                                    <span>at {{ entry.school_name }}</span>
+                                    <span class="text-body-secondary">
+                                        ({{ entry.start_date|date:"Y" }}&ndash;{% if entry.end_date %}
+                                            {{ entry.end_date|date:"Y" }}
+                                        {% else %}
+                                            Present
+                                        {% endif %})
+                                    </span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </section>
+                {% endif %}
 
-                    {% if own_review and own_review.pk == review.pk %}
-                        {% if review_form %}
-                            <details>
-                                <summary>Edit your review</summary>
-                                <form method="post"
-                                      action="{% url 'community:edit_review' review.pk %}"
-                                      class="mt-2">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                    {% include "shared/form_fields.html" with form=review_form %}
-                                    <button class="btn btn-primary" type="submit">Save changes</button>
-                                </form>
-                            </details>
+                {% if profile.qualifications.all %}
+                    <section class="tutor-profile-section" aria-labelledby="qualifications-heading">
+                        <h2 id="qualifications-heading">Qualifications</h2>
+                        <ul class="list-group list-group-flush tutor-profile-list">
+                            {% for qualification in profile.qualifications.all %}
+                                <li class="list-group-item">
+                                    <strong>{{ qualification.subject.name }}</strong>
+                                    <span>{{ qualification.get_level_display }}{% if qualification.grade %} · {{ qualification.grade }}{% endif %}</span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </section>
+                {% endif %}
+
+                {% include "tutors/_earned_badges.html" with badges_heading_id="public-badges-heading" %}
+
+                <section class="tutor-profile-section" id="reviews-heading" aria-labelledby="reviews-title">
+                    <h2 id="reviews-title">Reviews</h2>
+                    <p class="text-body-secondary">
+                        {% if profile.review_count %}
+                            {{ profile.average_rating|floatformat:1 }} out of 5
+                            from {{ profile.review_count }} review{{ profile.review_count|pluralize }}
+                        {% else %}
+                            No reviews yet
                         {% endif %}
+                    </p>
+
+                    {% if can_review and not own_review %}
                         <form method="post"
-                              action="{% url 'community:delete_review' review.pk %}"
-                              class="mt-2">
+                              action="{% url 'community:submit_review' profile.public_id %}"
+                              class="surface-panel mb-3">
                             {% csrf_token %}
                             <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                            <button class="btn btn-outline-danger" type="submit">Delete review</button>
+                            <h3 class="h5">Write a review</h3>
+                            <p class="small text-body-secondary">Do not include personal information.</p>
+                            {% include "shared/form_fields.html" with form=review_form %}
+                            <button class="btn btn-primary" type="submit">Submit review</button>
                         </form>
-                    {% elif user.is_authenticated %}
-                        <a href="{% url 'community:report_review' review.pk %}">
-                            Report this review
-                        </a>
                     {% endif %}
-                </article>
-            {% empty %}
-                {% if profile.review_count %}
-                    <p>Reviews are not available to display.</p>
-                {% endif %}
-            {% endfor %}
 
-            {% if reviews.has_other_pages %}
-                <nav aria-label="Review pages">
-                    <ul class="pagination">
-                        {% if reviews.has_previous %}
-                            <li class="page-item">
-                                <a class="page-link"
-                                   href="?reviews_page={{ reviews.previous_page_number }}#reviews-heading">
-                                    Previous
-                                </a>
-                            </li>
+                    {% for review in reviews %}
+                        <article class="card tutor-review-card mb-3">
+                            <div class="card-body">
+                                <header class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                                    <div>
+                                        <h3 class="h5 mb-1">
+                                            {{ review.reviewer.public_name|default:"Former user" }}
+                                        </h3>
+                                        <p class="small text-body-secondary mb-0">
+                                            {{ review.created_at|date:"j M Y" }}
+                                            {% if review.edited_at %}<span>(edited)</span>{% endif %}
+                                        </p>
+                                    </div>
+                                    <div class="text-end flex-shrink-0">
+                                        <span class="badge text-bg-light border text-body"
+                                              aria-label="Rating: {{ review.rating }} out of 5">
+                                            {{ review.rating }}/5
+                                        </span>
+                                        {% if review.hidden %}
+                                            <div><span class="badge text-bg-secondary mt-1">Hidden by staff</span></div>
+                                        {% endif %}
+                                    </div>
+                                </header>
+                                <p>{{ review.text|linebreaksbr }}</p>
+
+                                {% if not review.hidden %}
+                                    {% include "community/_reaction_controls.html" with target_type="review" target_id=review.pk viewer_reaction=review.viewer_reaction like_count=review.like_count dislike_count=review.dislike_count can_react=can_react %}
+                                {% endif %}
+
+                                {% if review.visible_comments %}
+                                    <section class="tutor-review-comments mt-3"
+                                             aria-labelledby="review-comments-{{ review.pk }}">
+                                        <h4 id="review-comments-{{ review.pk }}" class="h6">Comments</h4>
+                                        {% for comment in review.visible_comments %}
+                                            {% if not comment.parent_id %}
+                                                {% include "community/_comment_item.html" with comment=comment review_id=review.pk is_reply=False can_comment=can_comment can_react=can_react %}
+                                                {% for reply in review.visible_comments %}
+                                                    {% if reply.parent_id == comment.pk %}
+                                                        {% include "community/_comment_item.html" with comment=reply review_id=review.pk is_reply=True can_comment=can_comment can_react=can_react %}
+                                                    {% endif %}
+                                                {% endfor %}
+                                            {% endif %}
+                                        {% endfor %}
+                                    </section>
+                                {% endif %}
+
+                                {% if can_comment and not review.hidden %}
+                                    <form method="post"
+                                          action="{% url 'community:add_review_comment' review.pk %}"
+                                          class="tutor-review-comment-form mt-3">
+                                        {% csrf_token %}
+                                        <label class="form-label" for="review-comment-{{ review.pk }}">
+                                            Add a comment
+                                        </label>
+                                        <textarea class="form-control"
+                                                  id="review-comment-{{ review.pk }}"
+                                                  name="body"
+                                                  rows="3"
+                                                  maxlength="2000"
+                                                  aria-describedby="review-comment-help-{{ review.pk }}"></textarea>
+                                        <div class="form-text" id="review-comment-help-{{ review.pk }}">
+                                            Do not include personal information, email addresses, phone numbers or links.
+                                        </div>
+                                        <button class="btn btn-outline-primary mt-2" type="submit">
+                                            Post comment
+                                        </button>
+                                    </form>
+                                {% endif %}
+
+                                {% if own_review and own_review.pk == review.pk %}
+                                    {% if review_form %}
+                                        <details class="tutor-review-edit mt-3">
+                                            <summary>Edit your review</summary>
+                                            <form method="post"
+                                                  action="{% url 'community:edit_review' review.pk %}"
+                                                  class="mt-3">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                {% include "shared/form_fields.html" with form=review_form %}
+                                                <button class="btn btn-primary" type="submit">Save changes</button>
+                                            </form>
+                                        </details>
+                                    {% endif %}
+                                    <form method="post"
+                                          action="{% url 'community:delete_review' review.pk %}"
+                                          class="mt-2">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button class="btn btn-outline-danger" type="submit">Delete review</button>
+                                    </form>
+                                {% elif user.is_authenticated %}
+                                    <a class="btn btn-link btn-sm px-0 mt-2"
+                                       href="{% url 'community:report_review' review.pk %}">
+                                        Report this review
+                                    </a>
+                                {% endif %}
+                            </div>
+                        </article>
+                    {% empty %}
+                        {% if profile.review_count %}
+                            <div class="surface-empty" role="status">
+                                Reviews are currently unavailable to display.
+                            </div>
+                        {% else %}
+                            <div class="surface-empty" role="status">
+                                No reviews have been shared yet.
+                            </div>
                         {% endif %}
-                        <li class="page-item disabled">
-                            <span class="page-link">
-                                Page {{ reviews.number }} of {{ reviews.paginator.num_pages }}
-                            </span>
-                        </li>
-                        {% if reviews.has_next %}
-                            <li class="page-item">
-                                <a class="page-link"
-                                   href="?reviews_page={{ reviews.next_page_number }}#reviews-heading">
-                                    Next
-                                </a>
-                            </li>
-                        {% endif %}
-                    </ul>
-                </nav>
-            {% endif %}
-        </section>
+                    {% endfor %}
+
+                    {% if reviews.has_other_pages %}
+                        <nav aria-label="Review pages" class="mt-4">
+                            <ul class="pagination">
+                                {% if reviews.has_previous %}
+                                    <li class="page-item">
+                                        <a class="page-link"
+                                           href="?reviews_page={{ reviews.previous_page_number }}#reviews-heading">
+                                            Previous reviews
+                                        </a>
+                                    </li>
+                                {% endif %}
+                                <li class="page-item active" aria-current="page">
+                                    <span class="page-link">
+                                        Page {{ reviews.number }} of {{ reviews.paginator.num_pages }}
+                                    </span>
+                                </li>
+                                {% if reviews.has_next %}
+                                    <li class="page-item">
+                                        <a class="page-link"
+                                           href="?reviews_page={{ reviews.next_page_number }}#reviews-heading">
+                                            More reviews
+                                        </a>
+                                    </li>
+                                {% endif %}
+                            </ul>
+                        </nav>
+                    {% endif %}
+                </section>
+            </div>
+
+            <aside class="col-12 col-lg-4" aria-label="Lesson details">
+                {% if subject_offers %}
+                    <section class="surface-panel tutor-profile-side-section mb-4"
+                             aria-labelledby="subjects-offered-heading">
+                        <h2 id="subjects-offered-heading" class="h5">Subjects and rates</h2>
+                        <p class="tutor-profile-lowest-price">
+                            From <strong>£{{ lowest_price|floatformat:2 }}</strong> per hour
+                        </p>
+                        <ul class="list-group list-group-flush tutor-profile-list">
+                            {% for offer in subject_offers %}
+                                <li class="list-group-item">
+                                    <strong>{{ offer.subject.name }}</strong>
+                                    <span class="d-block text-body-secondary">
+                                        {{ offer.get_level_display }} · £{{ offer.price_per_hour|floatformat:2 }} per hour
+                                    </span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </section>
+                {% endif %}
+
+                <section class="surface-panel tutor-profile-side-section"
+                         aria-labelledby="availability-heading">
+                    <h2 id="availability-heading" class="h5">Weekly availability</h2>
+                    {% if availability_is_set %}
+                        {% include "tutors/_availability_grid.html" %}
+                    {% else %}
+                        <p class="text-body-secondary mb-0">Availability has not been added yet.</p>
+                    {% endif %}
+                </section>
+            </aside>
+        </div>
     </article>
 {% endblock %}

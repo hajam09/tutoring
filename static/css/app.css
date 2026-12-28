@@ -341,6 +341,118 @@ form ul.errorlist + p textarea {
     margin-top: 0 !important;
 }
 
+.tutor-profile-avatar {
+    width: 6rem;
+    height: 6rem;
+    object-fit: cover;
+}
+
+.tutor-profile-intro {
+    min-width: 0;
+}
+
+.tutor-profile-intro .lead {
+    overflow-wrap: anywhere;
+}
+
+.tutor-profile-meta {
+    color: var(--app-muted);
+    font-size: 0.9rem;
+}
+
+.tutor-profile-actions .btn {
+    min-height: 2.75rem;
+    align-content: center;
+}
+
+.tutor-profile-actions > form {
+    margin: 0 !important;
+}
+
+.tutor-profile-actions > form .btn {
+    width: 100%;
+}
+
+.tutor-profile-section {
+    margin-bottom: 2rem;
+}
+
+.tutor-profile-section > h2 {
+    margin-bottom: 0.75rem;
+    font-size: 1.3rem;
+}
+
+.tutor-profile-feature-list {
+    padding-left: 1.2rem;
+}
+
+.tutor-profile-list .list-group-item {
+    padding-inline: 0;
+    background: transparent;
+}
+
+.tutor-profile-side-section h2 {
+    margin-bottom: 0.85rem;
+}
+
+.tutor-profile-lowest-price {
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--app-border);
+}
+
+.tutor-review-card {
+    border-color: var(--app-border);
+}
+
+.tutor-review-comments {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.tutor-review-edit > summary {
+    cursor: pointer;
+    color: var(--bs-link-color);
+    text-decoration: underline;
+    text-underline-offset: 0.16em;
+}
+
+.availability-indicator {
+    display: inline-flex;
+    min-width: 1.75rem;
+    min-height: 1.75rem;
+    align-items: center;
+    justify-content: center;
+}
+
+.availability-indicator svg {
+    width: 1.15rem;
+    height: 1.15rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+}
+
+.availability-indicator.is-available {
+    color: #146c43;
+}
+
+.availability-indicator.is-unavailable {
+    color: #a3212a;
+}
+
+@media (max-width: 575.98px) {
+    .tutor-profile-avatar {
+        width: 4.5rem;
+        height: 4.5rem;
+    }
+
+    .tutor-profile-hero {
+        padding: 1rem;
+    }
+}
+
 .account-details-list > div {
     display: grid;
     grid-template-columns: minmax(6rem, 0.75fr) minmax(0, 1.25fr);

@@ -1443,6 +1443,22 @@ class PublicTutorBadgeTests(TestCase):
     def public_url(self):
         return reverse("tutors:public_profile", args=(self.profile.public_id,))
 
+    def test_public_profile_uses_responsive_layout_and_prioritises_booking(self):
+        SubjectOffered.objects.create(
+            tutor=self.profile,
+            subject=Subject.objects.get(name="Mathematics"),
+            level=TeachingLevel.GCSE,
+            price_per_hour="18.00",
+        )
+        response = self.client.get(self.public_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="surface-panel tutor-profile-hero mb-4"')
+        self.assertContains(response, 'class="col-12 col-lg-8"')
+        self.assertContains(response, 'class="col-12 col-lg-4"')
+        self.assertContains(response, "Request a lesson")
+        self.assertContains(response, "From £18.00 per hour")
+        self.assertContains(response, "Weekly availability")
+
     def test_only_active_approved_unexpired_badges_are_valid(self):
         for status in TutorBadge.Status.values:
             with self.subTest(status=status):
@@ -2726,7 +2742,7 @@ class AvailabilityTests(TestCase):
         self.assertContains(empty_preview, "Availability not set")
         self.client.logout()
         response = self.client.get(public_url)
-        self.assertContains(response, "Availability not set")
+        self.assertContains(response, "Availability has not been added yet")
 
         AvailabilitySlot.objects.create(
             tutor=self.profile,
@@ -2736,6 +2752,9 @@ class AvailabilityTests(TestCase):
         response = self.client.get(public_url)
         self.assertContains(response, "Wednesday, Evening: Available")
         self.assertContains(response, "Not available")
+        self.assertContains(response, 'class="availability-indicator is-available"')
+        self.assertContains(response, 'class="availability-indicator is-unavailable"')
+        self.assertContains(response, '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">')
         self.assertNotContains(response, 'type="checkbox"')
 
         self.client.force_login(self.tutor)
