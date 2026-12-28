@@ -38,12 +38,25 @@ your mail provider. Keep credentials out of source control.
 
 ## Local demo data
 
-With `DEBUG=True`, create repeatable tutor, student and parent accounts with
-`python manage.py seed_demo_data`. It creates 100 accounts by default; use
-`--users 20` and `--seed 7` to change the count and random seed. Generated
-new accounts use the password `Tutoring-demo-123!` by default; override it
-with `--password`. The command does not delete or reset existing accounts and
-can be rerun safely.
+With `DEBUG=True`, create repeatable, Faker-generated tutor, student and parent
+accounts with `python manage.py bake`. It creates 100 accounts by default;
+use `--users 20` to change the total or specify exact role counts with
+`--tutors 5 --students 12 --parents 3`. Use `--seed 7` for a repeatable
+dataset. Per-user related record targets can be set independently with
+`--education-per-tutor`, `--qualifications-per-tutor`,
+`--subject-offers-per-tutor`, `--availability-slots-per-tutor`,
+`--favourites-per-student`, and `--parent-links-per-minor`. For example:
+
+```powershell
+python manage.py bake --tutors 20 --students 200 --parents 40 `
+  --education-per-tutor 3 --qualifications-per-tutor 4 `
+  --subject-offers-per-tutor 5 --availability-slots-per-tutor 8 `
+  --favourites-per-student 3 --batch-size 2000 --seed 7
+```
+
+Generated accounts use `Tutoring-demo-123!` by default; override it with
+`--password`. The command uses batched inserts, does not delete existing
+accounts, and can be rerun with the same seed to top up per-user record targets.
 
 The Terms and Privacy pages currently contain marked placeholders, not final
 legal wording. Increment `TERMS_VERSION` or `PRIVACY_NOTICE_VERSION` when the

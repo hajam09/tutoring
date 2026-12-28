@@ -18,6 +18,7 @@ def render_field(bound_field):
     elif isinstance(widget, forms.CheckboxInput):
         classes.append("form-check-input")
     elif isinstance(widget, (forms.Select, forms.SelectMultiple)):
+        classes = [css_class for css_class in classes if css_class != "form-control"]
         classes.append("form-select")
     elif not isinstance(widget, forms.HiddenInput):
         classes.append("form-control")

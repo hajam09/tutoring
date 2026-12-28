@@ -297,6 +297,50 @@ form ul.errorlist + p textarea {
     background: var(--app-surface);
 }
 
+.tutor-search-advanced {
+    border-top: 1px solid var(--app-border);
+}
+
+.tutor-search-advanced-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    padding-block: 0.85rem;
+    cursor: pointer;
+}
+
+.tutor-result {
+    border-color: var(--app-border);
+}
+
+.tutor-result-avatar {
+    object-fit: cover;
+}
+
+.tutor-result-summary {
+    overflow-wrap: anywhere;
+    color: var(--app-muted);
+}
+
+.tutor-detail {
+    color: var(--app-muted);
+    font-size: 0.9rem;
+}
+
+.tutor-result-price strong {
+    color: var(--app-text);
+    font-size: 1.1rem;
+}
+
+.tutor-result-actions > form {
+    margin-top: 0 !important;
+}
+
+.tutor-result-actions > a {
+    margin-top: 0 !important;
+}
+
 .account-details-list > div {
     display: grid;
     grid-template-columns: minmax(6rem, 0.75fr) minmax(0, 1.25fr);

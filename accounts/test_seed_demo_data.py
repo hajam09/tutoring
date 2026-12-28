@@ -14,18 +14,18 @@ from tutors.models import (
 )
 
 
-class SeedDemoDataCommandTests(TestCase):
+class BakeCommandIdempotencyTests(TestCase):
     @override_settings(DEBUG=True)
     def test_creates_demo_accounts_and_related_profiles_idempotently(self):
         call_command(
-            "seed_demo_data",
+            "bake",
             users=6,
             password="demo-password",
             seed=23,
             verbosity=0,
         )
         call_command(
-            "seed_demo_data",
+            "bake",
             users=6,
             password="demo-password",
             seed=23,
@@ -33,7 +33,7 @@ class SeedDemoDataCommandTests(TestCase):
         )
 
         user_model = get_user_model()
-        demo_users = user_model.objects.filter(email__endswith="@example.invalid")
+        demo_users = user_model.objects.filter(email__endswith="@example.test")
         self.assertEqual(demo_users.count(), 6)
         self.assertEqual(
             demo_users.filter(role=user_model.Role.TUTOR).count(),
@@ -79,11 +79,11 @@ class SeedDemoDataCommandTests(TestCase):
             CommandError,
             "Demo data can only be generated when DEBUG=True.",
         ):
-            call_command("seed_demo_data", users=3, verbosity=0)
+            call_command("bake", users=3, verbosity=0)
 
         self.assertFalse(
             get_user_model()
-            .objects.filter(email__endswith="@example.invalid")
+            .objects.filter(email__endswith="@example.test")
             .exists()
         )
 
@@ -91,12 +91,12 @@ class SeedDemoDataCommandTests(TestCase):
     def test_rejects_invalid_user_count_before_creating_accounts(self):
         with self.assertRaisesMessage(
             CommandError,
-            "--users must be between 3 and 1000.",
+            "--users must be at least 3.",
         ):
-            call_command("seed_demo_data", users=2, verbosity=0)
+            call_command("bake", users=2, verbosity=0)
 
         self.assertFalse(
             get_user_model()
-            .objects.filter(email__endswith="@example.invalid")
+            .objects.filter(email__endswith="@example.test")
             .exists()
         )

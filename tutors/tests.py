@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
+from accounts.data_protection import record_legal_acceptance
 from community.models import Review
 
 from .forms import (
@@ -1718,6 +1719,9 @@ class TutorSearchTests(TestCase):
             response.context["page_obj"].object_list[0].matching_price,
             Decimal("20.00"),
         )
+        self.assertContains(response, 'class="row g-4 align-items-start tutor-search-layout"')
+        self.assertContains(response, 'class="col-12 col-lg-3"')
+        self.assertContains(response, 'class="col-12 col-lg-9"')
         self.assertContains(response, "From £20.00 per hour")
         self.assertContains(response, "Same")
         self.assertContains(response, "Default profile picture")
@@ -1917,6 +1921,9 @@ class TutorSearchTests(TestCase):
         self.assertIn("level", response.context["form"].errors)
         self.assertIn("day", response.context["form"].errors)
         self.assertIn("minimum_price", response.context["form"].errors)
+        self.assertContains(response, 'aria-invalid="true"')
+        self.assertContains(response, 'id="id_minimum_price_errors"')
+        self.assertContains(response, "Ensure this value is less than or equal to 500.00.")
 
         response = self.search(minimum_price="40.00", maximum_price="20.00")
         self.assertEqual(response.status_code, 200)
@@ -2011,13 +2018,13 @@ class TutorSearchTests(TestCase):
         TutorProfile.objects.filter(pk=tied_first.pk).update(created_at=tie_stamp)
         TutorProfile.objects.filter(pk=tied_second.pk).update(created_at=tie_stamp)
 
-        self.client.force_login(
-            User.objects.create_user(
-                email="search-sort-user@example.com",
-                role=User.Role.STUDENT,
-                password="Valid-password-123",
-            )
+        search_user = User.objects.create_user(
+            email="search-sort-user@example.com",
+            role=User.Role.STUDENT,
+            password="Valid-password-123",
         )
+        record_legal_acceptance(search_user)
+        self.client.force_login(search_user)
         low_response = self.search(sort="price_low", subject=self.math.pk)
         low_ids = [
             profile.pk
