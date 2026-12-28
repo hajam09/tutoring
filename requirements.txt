@@ -1,5 +1,6 @@
 asgiref==3.14.0
 Django==6.1.4
+django-debug-toolbar==9.0.0
 Pillow==13.0.0
 dj-database-url==3.0.1
 psycopg[binary]==3.3.2

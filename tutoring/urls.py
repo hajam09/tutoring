@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.shortcuts import render
+from django.conf import settings
 from django.urls import include, path
 
 from accounts.permissions import InteractionPermissionDenied
@@ -15,6 +16,12 @@ urlpatterns = [
     path("notifications/", include("notifications.urls")),
     path('', views.home, name='home'),
 ]
+
+if settings.DEBUG:
+    import debug_toolbar
+    urlpatterns += [
+        path('__debug__/', include(debug_toolbar.urls)),
+    ]
 
 handler403 = "tutoring.urls.permission_denied"
 handler404 = "tutoring.urls.page_not_found"

@@ -28,6 +28,8 @@ database. Run `python manage.py migrate` to create the database tables. With
 `DEBUG=True`, outgoing email is printed by Django's console backend; verification
 and child setup links, recipient addresses and message contents will therefore
 be visible in the local terminal. Do not use debug mode in production.
+When `DEBUG=True`, Django Debug Toolbar is available at
+`http://localhost:8000/__debug__/`.
 
 With `DEBUG=False`, Django uses its SMTP backend. Configure `EMAIL_HOST`,
 `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (or
