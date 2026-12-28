@@ -1071,10 +1071,15 @@ class ProfilePageTests(TestCase):
             content_type=f"image/{extension}",
         )
 
+    @override_settings(REQUIRE_CURRENT_LEGAL_ACCEPTANCE=False)
     def test_name_update_ignores_tampered_read_only_fields_and_shows_avatar(self):
         page = self.client.get(self.profile_url)
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "images/default-avatar.svg")
+        self.assertContains(page, "Personal details")
+        self.assertContains(page, "Account details")
+        self.assertContains(page, "Download my data")
+        self.assertContains(page, "Request account deletion")
         form = page.context["form"]
         self.assertEqual(
             set(form.fields),

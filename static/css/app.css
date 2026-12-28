@@ -297,6 +297,30 @@ form ul.errorlist + p textarea {
     background: var(--app-surface);
 }
 
+.account-details-list > div {
+    display: grid;
+    grid-template-columns: minmax(6rem, 0.75fr) minmax(0, 1.25fr);
+    gap: 0.25rem 1rem;
+    padding-block: 0.7rem;
+    border-top: 1px solid var(--app-border);
+}
+
+.account-details-list dt,
+.account-details-list dd {
+    margin: 0;
+}
+
+.account-details-list dt {
+    color: var(--app-muted);
+    font-weight: 550;
+}
+
+.profile-avatar {
+    flex: 0 0 auto;
+    object-fit: cover;
+    background: var(--app-surface);
+}
+
 .home-intro {
     min-height: min(60vh, 34rem);
     display: flex;
@@ -445,6 +469,10 @@ main dd {
 
     .home-intro {
         min-height: auto;
+    }
+
+    .account-details-list > div {
+        grid-template-columns: minmax(5.5rem, 0.7fr) minmax(0, 1.3fr);
     }
 }
 

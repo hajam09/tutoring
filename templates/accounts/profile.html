@@ -4,43 +4,100 @@
 {% block title %}My profile | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>My profile</h1>
-    <p>Update your account details and manage your personal data.</p>
-    <section class="surface-panel mb-4" aria-label="Profile details">
-        {% if user.picture %}
-            <img class="rounded-circle mb-3"
-                 src="{% url 'accounts:profile_picture' user.pk %}" alt="Profile picture"
-                 width="128" height="128">
-        {% else %}
-            <img class="rounded-circle mb-3" src="{% static 'images/default-avatar.svg' %}"
-                 alt="Default profile picture" width="128" height="128">
-        {% endif %}
-        <dl>
-            <dt>Email</dt>
-            <dd>{{ user.email }}</dd>
-            <dt>Role</dt>
-            <dd>{{ user.get_role_display }}</dd>
-            {% if student_profile %}
-                <dt>Date of birth</dt>
-                <dd>{{ student_profile.date_of_birth|default:"Not provided" }}</dd>
-            {% endif %}
-        </dl>
-    </section>
-    <form method="post" enctype="multipart/form-data" class="col-lg-7">
-        {% csrf_token %}
-        {{ form.first_name.as_field_group }}
-        {{ form.last_name.as_field_group }}
-        {{ form.picture.as_field_group }}
-        {{ form.clear_picture.as_field_group }}
-        <button class="btn btn-primary" type="submit">Save profile</button>
-    </form>
-    <section class="mt-4" aria-label="Personal data controls">
-        <h2 class="h4">Your personal data</h2>
-        <p>
-            <a href="{% url 'accounts:export_data' %}">Download my data</a>
-        </p>
-        <p>
-            <a href="{% url 'accounts:request_deletion' %}">Request account deletion</a>
-        </p>
-    </section>
+    <header class="page-heading mb-4">
+        <h1>My profile</h1>
+        <p class="mb-0">Update your personal details and manage your account data.</p>
+    </header>
+
+    <div class="row g-4 align-items-start">
+        <div class="col-12 col-lg-7">
+            <section class="form-panel" aria-labelledby="profile-edit-heading">
+                <h2 id="profile-edit-heading" class="h4 mb-1">Personal details</h2>
+                <p class="text-body-secondary mb-4">
+                    These details identify you on your account. Your email address and role can’t be changed here.
+                </p>
+                <form method="post" enctype="multipart/form-data">
+                    {% csrf_token %}
+                    {% include "shared/form_fields.html" with form=form %}
+                    <div class="d-flex flex-wrap gap-2 mt-4">
+                        <button class="btn btn-primary" type="submit">Save changes</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <div class="col-12 col-lg-5">
+            <section class="surface-panel mb-4" aria-labelledby="account-details-heading">
+                <h2 id="account-details-heading" class="h5 mb-3">Account details</h2>
+                <div class="d-flex align-items-center gap-3 mb-4">
+                    {% if user.picture %}
+                        <img class="profile-avatar rounded-circle"
+                             src="{% url 'accounts:profile_picture' user.pk %}"
+                             alt="Your profile picture"
+                             width="72" height="72">
+                    {% else %}
+                        <img class="profile-avatar rounded-circle"
+                             src="{% static 'images/default-avatar.svg' %}"
+                             alt="No profile picture added"
+                             width="72" height="72">
+                    {% endif %}
+                    <div>
+                        <p class="fw-semibold mb-1">{{ user.get_full_name|default:user.email }}</p>
+                        <p class="small text-body-secondary mb-0">
+                            {% if user.is_email_verified %}
+                                <span class="badge text-bg-success">Email verified</span>
+                            {% else %}
+                                <span class="badge text-bg-warning">Email not verified</span>
+                            {% endif %}
+                        </p>
+                    </div>
+                </div>
+                <dl class="account-details-list mb-0">
+                    <div>
+                        <dt>Email</dt>
+                        <dd class="text-break">{{ user.email }}</dd>
+                    </div>
+                    <div>
+                        <dt>Account type</dt>
+                        <dd>{{ user.get_role_display }}</dd>
+                    </div>
+                    {% if student_profile %}
+                        <div>
+                            <dt>Date of birth</dt>
+                            <dd>
+                                {% if student_profile.date_of_birth %}
+                                    {{ student_profile.date_of_birth|date:"j F Y" }}
+                                {% else %}
+                                    Not provided
+                                {% endif %}
+                            </dd>
+                        </div>
+                    {% endif %}
+                </dl>
+                {% if not user.is_email_verified %}
+                    <a class="btn btn-outline-primary btn-sm mt-3"
+                       href="{% url 'accounts:resend_verification' %}">
+                        Verify email address
+                    </a>
+                {% endif %}
+            </section>
+
+            <section class="surface-panel" aria-labelledby="personal-data-heading">
+                <h2 id="personal-data-heading" class="h5">Personal data</h2>
+                <p class="text-body-secondary">
+                    Request a copy of the personal data associated with your account, or ask us to delete your account.
+                </p>
+                <div class="d-grid gap-2">
+                    <a class="btn btn-outline-primary"
+                       href="{% url 'accounts:export_data' %}">
+                        Download my data
+                    </a>
+                    <a class="btn btn-outline-danger"
+                       href="{% url 'accounts:request_deletion' %}">
+                        Request account deletion
+                    </a>
+                </div>
+            </section>
+        </div>
+    </div>
 {% endblock %}
