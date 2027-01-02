@@ -4,61 +4,166 @@
 {% block title %}{% if is_correction %}Correct{% else %}Record{% endif %} lesson outcome | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>{% if is_correction %}Correct lesson outcome{% else %}Record lesson outcome{% endif %}</h1>
-    <p>
-        {{ lesson.subject.name }} —
-        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
-    </p>
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        {% for error in form.non_field_errors %}
-            <div class="alert alert-danger" role="alert">{{ error }}</div>
-        {% endfor %}
-        <div>
-            <label class="form-label" for="{{ form.status.id_for_label }}">
-                {{ form.status.label }}
-            </label>
-            {% render_field form.status %}
-            {% for error in form.status.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.status.auto_id }}_errors" role="alert">{{ error }}</div>
+    <div class="lesson-action-page">
+        <nav aria-label="Breadcrumb" class="mb-3">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
+                </li>
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                        {{ lesson.subject.name }} lesson
+                    </a>
+                </li>
+                <li class="breadcrumb-item active" aria-current="page">
+                    {% if is_correction %}Correct outcome{% else %}Record outcome{% endif %}
+                </li>
+            </ol>
+        </nav>
+
+        <header class="mb-4">
+            <p class="eyebrow mb-2">Lesson record</p>
+            <h1 class="h2 mb-2">
+                {% if is_correction %}Correct lesson outcome{% else %}Record lesson outcome{% endif %}
+            </h1>
+            <p class="text-body-secondary mb-0">
+                {% if is_correction %}
+                    Update the recorded outcome or notes for this lesson.
+                {% else %}
+                    Record whether the lesson took place and add any relevant learning notes.
+                {% endif %}
+            </p>
+        </header>
+
+        <section class="surface-panel lesson-action-summary mb-3"
+                 aria-labelledby="lesson-outcome-summary-heading">
+            <h2 class="h5 mb-3" id="lesson-outcome-summary-heading">Lesson summary</h2>
+            <dl class="lesson-action-details mb-0">
+                <div>
+                    <dt>Student</dt>
+                    <dd>{{ lesson.student.public_name }}</dd>
+                </div>
+                <div>
+                    <dt>Subject and level</dt>
+                    <dd>{{ lesson.subject.name }} · {{ lesson.get_level_display }}</dd>
+                </div>
+                <div>
+                    <dt>Scheduled for</dt>
+                    <dd>
+                        <time datetime="{{ lesson.start_at|date:'c' }}">
+                            {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
+                        </time>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Duration</dt>
+                    <dd>{{ lesson.duration_minutes }} minutes</dd>
+                </div>
+                {% if is_correction %}
+                    <div>
+                        <dt>Recorded outcome</dt>
+                        <dd>{{ lesson.get_status_display }}</dd>
+                    </div>
+                {% endif %}
+            </dl>
+        </section>
+
+        <div class="alert alert-info" role="note">
+            <h2 class="h6 mb-2">Who can see the notes?</h2>
+            <p class="mb-0">
+                Progress and homework notes are visible to the student and any parent currently linked to their account.
+                Do not include contact details or other sensitive personal information.
+            </p>
+        </div>
+
+        {% if is_correction %}
+            <div class="alert alert-warning" role="note">
+                You can correct a recorded outcome within seven days of when it was first saved.
+            </div>
+        {% endif %}
+
+        <form method="post" class="form-panel lesson-action-form">
+            {% csrf_token %}
+            {% for error in form.non_field_errors %}
+                <div class="alert alert-danger mb-0" role="alert">{{ error }}</div>
             {% endfor %}
-        </div>
-        <div>
-            <label class="form-label" for="{{ form.progress_notes.id_for_label }}">
-                {{ form.progress_notes.label }}
-            </label>
-            {% render_field form.progress_notes %}
-            {% for error in form.progress_notes.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.progress_notes.auto_id }}_errors" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-        <div>
-            <label class="form-label" for="{{ form.homework.id_for_label }}">
-                {{ form.homework.label }}
-            </label>
-            {% render_field form.homework %}
-            {% if form.homework.help_text %}
-                <div class="form-text" id="{{ form.homework.auto_id }}_help">{{ form.homework.help_text }}</div>
-            {% endif %}
-            {% for error in form.homework.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.homework.auto_id }}_errors" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-        <div class="form-check">
-            {% render_field form.confirm %}
-            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
-                I confirm this lesson outcome and any notes.
-            </label>
-            {% for error in form.confirm.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-        <div class="d-flex gap-2">
-            <button class="btn btn-primary" type="submit">Save outcome</button>
-            <a class="btn btn-outline-secondary"
-               href="{% url 'bookings:lesson_detail' lesson.pk %}">
-                Go back
-            </a>
-        </div>
-    </form>
+
+            <div>
+                <label class="form-label fw-semibold" for="{{ form.status.id_for_label }}">
+                    {{ form.status.label }}
+                    <span class="text-danger" aria-hidden="true">*</span>
+                    <span class="visually-hidden">Required</span>
+                </label>
+                {% render_field form.status %}
+                {% if form.status.help_text %}
+                    <div class="form-text" id="{{ form.status.auto_id }}_help">
+                        {{ form.status.help_text }}
+                    </div>
+                {% endif %}
+                {% for error in form.status.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.status.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div>
+                <label class="form-label fw-semibold" for="{{ form.progress_notes.id_for_label }}">
+                    {{ form.progress_notes.label }}
+                    <span class="text-body-secondary fw-normal">(optional)</span>
+                </label>
+                {% render_field form.progress_notes %}
+                {% if form.progress_notes.help_text %}
+                    <div class="form-text" id="{{ form.progress_notes.auto_id }}_help">
+                        {{ form.progress_notes.help_text }}
+                    </div>
+                {% endif %}
+                {% for error in form.progress_notes.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.progress_notes.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div>
+                <label class="form-label fw-semibold" for="{{ form.homework.id_for_label }}">
+                    {{ form.homework.label }}
+                    <span class="text-body-secondary fw-normal">(optional)</span>
+                </label>
+                {% render_field form.homework %}
+                {% if form.homework.help_text %}
+                    <div class="form-text" id="{{ form.homework.auto_id }}_help">
+                        {{ form.homework.help_text }}
+                    </div>
+                {% endif %}
+                {% for error in form.homework.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.homework.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div class="form-check">
+                {% render_field form.confirm %}
+                <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                    I confirm this lesson outcome and any notes are accurate.
+                </label>
+                {% for error in form.confirm.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.confirm.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div class="d-grid d-sm-flex gap-2 lesson-action-buttons">
+                <button class="btn btn-primary" type="submit">
+                    {% if is_correction %}Save correction{% else %}Save outcome{% endif %}
+                </button>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                    Return to lesson
+                </a>
+            </div>
+        </form>
+    </div>
 {% endblock %}

@@ -5,11 +5,11 @@
 {% block content %}
     <article class="col-lg-8">
         <h1>{{ notice_type }}</h1>
-        <p>Version {{ version }}</p>
-        <section class="border rounded p-3" aria-labelledby="placeholder-heading">
+        <p class="text-body-secondary">Version {{ version }}</p>
+        <section class="surface-panel" aria-labelledby="placeholder-heading">
             <h2 id="placeholder-heading">{{ placeholder_heading }}</h2>
             <p>{{ placeholder_text }}</p>
-            <p>
+            <p class="alert alert-warning mb-0" role="note">
                 This page is a placeholder only. It is not the final terms or
                 privacy wording.
             </p>

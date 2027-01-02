@@ -4,135 +4,178 @@
 {% block title %}Questions for {{ profile.user.public_name }} | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Questions for {{ profile.user.public_name }}</h1>
-    <p>
-        <a href="{% url 'tutors:public_profile' profile.public_id %}">
-            Back to {{ profile.user.public_name }}'s profile
-        </a>
-    </p>
+    <div class="tutor-questions-page">
+        <header class="tutor-questions-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Tutor community</p>
+                <h1 class="h2 mb-2">Questions for {{ profile.user.public_name }}</h1>
+                <p class="text-body-secondary mb-0">
+                    Browse questions and answers, or ask {{ profile.user.public_name }} about their tutoring.
+                </p>
+            </div>
+            <a class="btn btn-outline-secondary flex-shrink-0"
+               href="{% url 'tutors:public_profile' profile.public_id %}">
+                Back to tutor profile
+            </a>
+        </header>
 
-    {% if can_ask %}
-        <section class="mb-4" aria-labelledby="ask-question-heading">
-            <h2 id="ask-question-heading">Ask a question</h2>
-            <p class="text-muted">
-                Do not share personal information. Questions and answers may be
-                public after the tutor answers.
-            </p>
-            {% for error in question_form.non_field_errors %}
-                <div class="alert alert-danger" role="alert">{{ error }}</div>
-            {% endfor %}
-            <form method="post" class="vstack gap-3">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="ask">
-                {% for field in question_form %}
-                    <div>
-                        <label class="form-label" for="{{ field.id_for_label }}">
-                            {{ field.label }}
-                        </label>
-                        {% render_field field %}
-                        {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}_help">{{ field.help_text }}</div>{% endif %}
-                        {% for error in field.errors %}
-                            <div class="invalid-feedback d-block" id="{{ field.auto_id }}_errors" role="alert">{{ error }}</div>
-                        {% endfor %}
-                    </div>
-                {% endfor %}
-                <button class="btn btn-primary align-self-start" type="submit">
-                    Submit question
-                </button>
-            </form>
-        </section>
-    {% elif not user.is_authenticated %}
-        <p><a href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">Log in to ask a question</a></p>
-    {% endif %}
+        {% if can_ask %}
+            <section class="surface-panel tutor-question-ask mb-4"
+                     aria-labelledby="ask-question-heading">
+                <div class="tutor-question-ask-intro">
+                    <h2 class="h4 mb-2" id="ask-question-heading">Ask a question</h2>
+                    <p class="text-body-secondary mb-3">
+                        Your question is visible to you and the tutor while awaiting a reply.
+                        Once answered, it may be shared publicly. Do not include personal information,
+                        email addresses, phone numbers or links.
+                    </p>
+                </div>
+                <form method="post" class="tutor-question-ask-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="ask">
+                    {% include "shared/form_fields.html" with form=question_form %}
+                    <button class="btn btn-primary" type="submit">Submit question</button>
+                </form>
+            </section>
+        {% elif not user.is_authenticated %}
+            <section class="surface-panel tutor-question-login mb-4"
+                     aria-labelledby="question-login-heading">
+                <div>
+                    <h2 class="h5 mb-1" id="question-login-heading">Have a question for the tutor?</h2>
+                    <p class="text-body-secondary mb-0">Log in to ask a question.</p>
+                </div>
+                <a class="btn btn-primary"
+                   href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">
+                    Log in to ask a question
+                </a>
+            </section>
+        {% endif %}
 
-    <section aria-labelledby="questions-heading">
-        <h2 id="questions-heading">Questions and answers</h2>
-        {% if questions %}
-            <div class="vstack gap-3">
-                {% for question in questions %}
-                    <article class="card">
-                        <div class="card-body">
+        <section aria-labelledby="questions-heading">
+            <header class="tutor-question-list-header mb-3">
+                <div>
+                    <h2 class="h3 mb-1" id="questions-heading">Questions and answers</h2>
+                    <p class="text-body-secondary mb-0">
+                        {{ questions.paginator.count }} question{{ questions.paginator.count|pluralize }}
+                    </p>
+                </div>
+            </header>
+
+            {% if questions %}
+                <div class="tutor-question-list">
+                    {% for question in questions %}
+                        <article class="surface-panel tutor-question-card"
+                                 aria-labelledby="question-{{ question.pk }}-heading">
                             {% if question.hidden %}
-                                <p class="badge text-bg-secondary">Hidden by staff</p>
+                                <p class="mb-3">
+                                    <span class="badge text-bg-secondary">Hidden by staff</span>
+                                </p>
                             {% endif %}
-                            <p class="text-muted mb-1">
-                                {{ question.subject.name }}
+                            <div class="tutor-question-meta">
+                                <span class="badge text-bg-light border text-body">{{ question.subject.name }}</span>
                                 {% if question.asker %}
-                                    · Asked by {{ question.asker.public_name }}
+                                    <span>Asked by {{ question.asker.public_name }}</span>
                                 {% endif %}
-                            </p>
-                            <h3 class="h5">Question</h3>
-                            <p>{{ question.question|linebreaksbr }}</p>
+                                <time datetime="{{ question.created_at|date:'c' }}">
+                                    Asked {{ question.created_at|date:"j F Y" }}
+                                </time>
+                            </div>
+
+                            <section class="tutor-question-content"
+                                     aria-labelledby="question-{{ question.pk }}-heading">
+                                <h3 class="h5 mb-2" id="question-{{ question.pk }}-heading">Question</h3>
+                                <p class="tutor-question-body mb-0">{{ question.question|linebreaksbr }}</p>
+                            </section>
 
                             {% if question.answer %}
-                                <h3 class="h5">Answer from {{ profile.user.public_name }}</h3>
-                                <p>{{ question.answer|linebreaksbr }}</p>
-                                {% if question.answered_at %}
-                                    <p class="small text-muted">
-                                        Answered {{ question.answered_at|date:"j F Y" }}
-                                    </p>
-                                {% endif %}
+                                <section class="tutor-answer-panel"
+                                         aria-labelledby="answer-{{ question.pk }}-heading">
+                                    <header class="tutor-answer-header">
+                                        <h3 class="h6 mb-0" id="answer-{{ question.pk }}-heading">
+                                            Answer from {{ profile.user.public_name }}
+                                        </h3>
+                                        {% if question.answered_at %}
+                                            <time class="small text-body-secondary"
+                                                  datetime="{{ question.answered_at|date:'c' }}">
+                                                Answered {{ question.answered_at|date:"j F Y" }}
+                                            </time>
+                                        {% endif %}
+                                    </header>
+                                    <p class="tutor-answer-body mb-0">{{ question.answer|linebreaksbr }}</p>
+                                </section>
                             {% endif %}
 
-                            {% if user.is_authenticated and not question.hidden %}
-                                <a href="{% url 'community:report_question' question.pk %}">
-                                    Report this question
-                                </a>
-                            {% endif %}
-                            {% if question.answer and not question.hidden %}
-                                {% include "community/_reaction_controls.html" with target_type="question" target_id=question.pk viewer_reaction=question.viewer_reaction like_count=question.like_count dislike_count=question.dislike_count can_react=can_react %}
+                            {% if user.is_authenticated and not question.hidden or question.answer and not question.hidden %}
+                                <div class="tutor-question-actions">
+                                    {% if user.is_authenticated and not question.hidden %}
+                                        <a class="btn btn-link btn-sm px-0"
+                                           href="{% url 'community:report_question' question.pk %}">
+                                            Report question
+                                        </a>
+                                    {% endif %}
+                                    {% if question.answer and not question.hidden %}
+                                        {% include "community/_reaction_controls.html" with target_type="question" target_id=question.pk viewer_reaction=question.viewer_reaction like_count=question.like_count dislike_count=question.dislike_count can_react=can_react %}
+                                    {% endif %}
+                                </div>
                             {% endif %}
 
                             {% if comment_error_question_id == question.pk and comment_error_parent_id == -1 %}
                                 {% for error in comment_form.non_field_errors %}
-                                    <div class="alert alert-danger mt-3" role="alert">
-                                        {{ error }}
-                                    </div>
+                                    <div class="alert alert-danger mt-3 mb-0" role="alert">{{ error }}</div>
                                 {% endfor %}
                             {% endif %}
+
                             {% if question.visible_comments %}
-                                <section class="mt-3" aria-label="Comments">
-                                    <h4 class="h6">Comments</h4>
-                                    {% for comment in question.visible_comments %}
-                                        {% if not comment.parent_id %}
-                                            {% include "community/_comment_item.html" with comment=comment question_id=question.pk is_reply=False can_comment=can_comment can_react=can_react comment_form=comment_form comment_error_parent_id=comment_error_parent_id comment_error_question_id=comment_error_question_id %}
-                                            {% for reply in question.visible_comments %}
-                                                {% if reply.parent_id == comment.pk %}
-                                                    {% include "community/_comment_item.html" with comment=reply question_id=question.pk is_reply=True can_comment=can_comment can_react=can_react comment_form=comment_form comment_error_parent_id=comment_error_parent_id comment_error_question_id=comment_error_question_id %}
-                                                {% endif %}
-                                            {% endfor %}
-                                        {% endif %}
-                                    {% endfor %}
+                                <section class="tutor-question-comments"
+                                         aria-labelledby="question-comments-{{ question.pk }}">
+                                    <h4 class="h6 mb-3" id="question-comments-{{ question.pk }}">Comments</h4>
+                                    <div class="tutor-question-comment-list">
+                                        {% for comment in question.visible_comments %}
+                                            {% if not comment.parent_id %}
+                                                {% include "community/_comment_item.html" with comment=comment question_id=question.pk is_reply=False can_comment=can_comment can_react=can_react comment_form=comment_form comment_error_parent_id=comment_error_parent_id comment_error_question_id=comment_error_question_id %}
+                                                {% for reply in question.visible_comments %}
+                                                    {% if reply.parent_id == comment.pk %}
+                                                        {% include "community/_comment_item.html" with comment=reply question_id=question.pk is_reply=True can_comment=can_comment can_react=can_react comment_form=comment_form comment_error_parent_id=comment_error_parent_id comment_error_question_id=comment_error_question_id %}
+                                                    {% endif %}
+                                                {% endfor %}
+                                            {% endif %}
+                                        {% endfor %}
+                                    </div>
                                 </section>
                             {% endif %}
+
                             {% if can_comment and question.answer and not question.hidden %}
-                                <form method="post" class="mt-3">
+                                <form method="post" class="tutor-question-comment-form">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="comment">
                                     <input type="hidden" name="question_id" value="{{ question.pk }}">
-                                    <label class="form-label" for="comment-{{ question.pk }}">
+                                    <label class="form-label"
+                                           for="{% if comment_error_question_id == question.pk and not comment_error_parent_id %}{{ comment_form.body.id_for_label }}{% else %}comment-{{ question.pk }}{% endif %}">
                                         Add a comment
                                     </label>
                                     {% if comment_error_question_id == question.pk and not comment_error_parent_id %}
                                         {% for error in comment_form.non_field_errors %}
-                                            <div class="alert alert-danger" role="alert">
-                                                {{ error }}
-                                            </div>
+                                            <div class="alert alert-danger" role="alert">{{ error }}</div>
                                         {% endfor %}
                                         {% render_field comment_form.body %}
                                         {% for error in comment_form.body.errors %}
                                             <div class="invalid-feedback d-block" id="{{ comment_form.body.auto_id }}_errors" role="alert">{{ error }}</div>
                                         {% endfor %}
+                                        <div class="form-text" id="{{ comment_form.body.auto_id }}_help">
+                                            {{ comment_form.body.help_text }}
+                                        </div>
                                     {% else %}
                                         <textarea class="form-control"
                                                   id="comment-{{ question.pk }}"
                                                   name="body"
                                                   rows="3"
-                                                  maxlength="2000"></textarea>
+                                                  maxlength="2000"
+                                                  required
+                                                  aria-describedby="comment-help-{{ question.pk }}"></textarea>
+                                        <div class="form-text" id="comment-help-{{ question.pk }}">
+                                            {{ comment_form.body.help_text }}
+                                        </div>
                                     {% endif %}
-                                    <div class="form-text">
-                                        Do not include personal information, email addresses, phone numbers or links.
-                                    </div>
                                     <button class="btn btn-outline-primary mt-2" type="submit">
                                         Post comment
                                     </button>
@@ -140,18 +183,17 @@
                             {% endif %}
 
                             {% if can_answer %}
-                                {% for error in answer_form.non_field_errors %}
-                                    {% if answer_error_question_id == question.pk %}
-                                        <div class="alert alert-danger" role="alert">
-                                            {{ error }}
-                                        </div>
-                                    {% endif %}
-                                {% endfor %}
-                                <form method="post" class="mt-3">
+                                {% if answer_error_question_id == question.pk %}
+                                    {% for error in answer_form.non_field_errors %}
+                                        <div class="alert alert-danger mt-3" role="alert">{{ error }}</div>
+                                    {% endfor %}
+                                {% endif %}
+                                <form method="post" class="tutor-question-answer-form">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="answer">
                                     <input type="hidden" name="question_id" value="{{ question.pk }}">
-                                    <label class="form-label" for="answer-{{ question.pk }}">
+                                    <label class="form-label"
+                                           for="{% if answer_error_question_id == question.pk %}{{ answer_form.answer.id_for_label }}{% else %}answer-{{ question.pk }}{% endif %}">
                                         Your answer
                                     </label>
                                     {% if answer_error_question_id == question.pk %}
@@ -159,48 +201,68 @@
                                         {% for error in answer_form.answer.errors %}
                                             <div class="invalid-feedback d-block" id="{{ answer_form.answer.auto_id }}_errors" role="alert">{{ error }}</div>
                                         {% endfor %}
+                                        <div class="form-text" id="{{ answer_form.answer.auto_id }}_help">
+                                            {{ answer_form.answer.help_text }}
+                                        </div>
                                     {% else %}
                                         <textarea class="form-control"
                                                   id="answer-{{ question.pk }}"
                                                   name="answer"
                                                   rows="4"
-                                                  maxlength="3000">{{ question.answer }}</textarea>
+                                                  maxlength="3000"
+                                                  aria-describedby="answer-help-{{ question.pk }}">{{ question.answer }}</textarea>
+                                        <div class="form-text" id="answer-help-{{ question.pk }}">
+                                            {{ answer_form.answer.help_text }}
+                                        </div>
                                     {% endif %}
-                                    <div class="form-text">
-                                        Do not include email addresses, phone numbers or links.
-                                    </div>
                                     <button class="btn btn-outline-primary mt-2" type="submit">
-                                        Save answer
+                                        {% if question.answer %}Save changes{% else %}Post answer{% endif %}
                                     </button>
                                 </form>
                             {% endif %}
-                        </div>
-                    </article>
-                {% endfor %}
-            </div>
-            {% if questions.has_other_pages %}
-                <nav aria-label="Question pages" class="mt-3">
-                    <ul class="pagination">
-                        {% if questions.has_previous %}
-                            <li class="page-item">
-                                <a class="page-link" href="?page={{ questions.previous_page_number }}">Previous</a>
+                        </article>
+                    {% endfor %}
+                </div>
+
+                {% if questions.has_other_pages %}
+                    <nav aria-label="Question pages" class="mt-4">
+                        <ul class="pagination">
+                            {% if questions.has_previous %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ questions.previous_page_number }}#questions-heading">
+                                        Previous questions
+                                    </a>
+                                </li>
+                            {% endif %}
+                            <li class="page-item active" aria-current="page">
+                                <span class="page-link">
+                                    Page {{ questions.number }} of {{ questions.paginator.num_pages }}
+                                </span>
                             </li>
+                            {% if questions.has_next %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ questions.next_page_number }}#questions-heading">
+                                        More questions
+                                    </a>
+                                </li>
+                            {% endif %}
+                        </ul>
+                    </nav>
+                {% endif %}
+            {% else %}
+                <div class="surface-empty tutor-questions-empty" role="status">
+                    <h3 class="h5">No questions to show yet</h3>
+                    <p class="mb-0">
+                        {% if can_answer %}
+                            Questions from students will appear here.
+                        {% else %}
+                            Questions and answers will appear here when they are available.
                         {% endif %}
-                        <li class="page-item disabled">
-                            <span class="page-link">
-                                Page {{ questions.number }} of {{ questions.paginator.num_pages }}
-                            </span>
-                        </li>
-                        {% if questions.has_next %}
-                            <li class="page-item">
-                                <a class="page-link" href="?page={{ questions.next_page_number }}">Next</a>
-                            </li>
-                        {% endif %}
-                    </ul>
-                </nav>
+                    </p>
+                </div>
             {% endif %}
-        {% else %}
-            <p>No questions have been answered yet.</p>
-        {% endif %}
-    </section>
+        </section>
+    </div>
 {% endblock %}

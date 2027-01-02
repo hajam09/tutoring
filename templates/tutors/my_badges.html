@@ -3,52 +3,137 @@
 {% block title %}My badges | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>My badges</h1>
-    <p>Apply for badges and check the status of your applications.</p>
+    <header class="page-heading mb-4">
+        <h1>My badges</h1>
+        <p class="mb-0">Apply to have your credentials reviewed and keep track of each badge’s status.</p>
+    </header>
+
     {% if badge_rows %}
-        <div class="list-group">
-            {% for row in badge_rows %}
-                <section class="list-group-item" aria-labelledby="badge-{{ row.badge_type.pk }}">
-                    <h2 class="h5" id="badge-{{ row.badge_type.pk }}">
-                        {{ row.badge_type.name }}
-                    </h2>
-                    <p>{{ row.badge_type.description }}</p>
-                    <p><strong>Evidence guidance:</strong> {{ row.badge_type.evidence_guidance }}</p>
-                    {% if row.application %}
-                        <p>
-                            Status:
-                            {% if row.application.status == "APPROVED" %}
-                                <span class="badge text-bg-success">{{ row.application.get_status_display }}</span>
-                            {% elif row.application.status == "REJECTED" or row.application.status == "EXPIRED" %}
-                                <span class="badge text-bg-danger">{{ row.application.get_status_display }}</span>
-                            {% elif row.application.status == "PENDING" %}
-                                <span class="badge text-bg-warning">{{ row.application.get_status_display }}</span>
-                            {% else %}
-                                <span class="badge text-bg-secondary">{{ row.application.get_status_display }}</span>
-                            {% endif %}
-                        </p>
-                        {% if row.application.status == "REJECTED" and row.application.rejection_reason %}
-                            <p>Reason: {{ row.application.rejection_reason }}</p>
-                        {% endif %}
-                        {% if row.application.status == "PENDING" %}
-                            <a class="btn btn-outline-danger btn-sm"
-                               href="{% url 'tutors:badge_application_withdraw' row.application.pk %}">
-                                Withdraw application
-                            </a>
-                        {% endif %}
-                    {% else %}
-                        <p>No application yet.</p>
-                    {% endif %}
-                    {% if row.badge_type.active and not row.application or row.badge_type.active and row.application.status != "PENDING" %}
-                        <a class="btn btn-primary btn-sm"
-                           href="{% url 'tutors:badge_application_add' row.badge_type.pk %}">
-                            Apply
-                        </a>
-                    {% endif %}
-                </section>
-            {% endfor %}
-        </div>
+        <section aria-labelledby="available-badges-heading">
+            <div class="mb-3">
+                <h2 id="available-badges-heading" class="h4 mb-1">Available badges</h2>
+                <p class="small text-body-secondary mb-0">
+                    Check the evidence guidance before applying. Applications are reviewed by our team.
+                </p>
+            </div>
+
+            <div class="row row-cols-1 row-cols-lg-2 g-3">
+                {% for row in badge_rows %}
+                    <div class="col">
+                        <article class="card badge-application-card h-100"
+                                 aria-labelledby="badge-{{ row.badge_type.pk }}">
+                            <div class="card-body d-flex flex-column">
+                                <header class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                    <h3 class="h5 mb-0" id="badge-{{ row.badge_type.pk }}">
+                                        {{ row.badge_type.name }}
+                                    </h3>
+                                    {% if row.application %}
+                                        {% if row.application.status == "APPROVED" %}
+                                            <span class="badge text-bg-success">{{ row.application.get_status_display }}</span>
+                                        {% elif row.application.status == "REJECTED" %}
+                                            <span class="badge text-bg-danger">{{ row.application.get_status_display }}</span>
+                                        {% elif row.application.status == "EXPIRED" %}
+                                            <span class="badge text-bg-secondary">{{ row.application.get_status_display }}</span>
+                                        {% elif row.application.status == "PENDING" %}
+                                            <span class="badge text-bg-warning">{{ row.application.get_status_display }}</span>
+                                        {% else %}
+                                            <span class="badge text-bg-secondary">{{ row.application.get_status_display }}</span>
+                                        {% endif %}
+                                    {% elif not row.badge_type.active %}
+                                        <span class="badge text-bg-light border text-body">Unavailable</span>
+                                    {% else %}
+                                        <span class="badge text-bg-light border text-body">Not applied</span>
+                                    {% endif %}
+                                </header>
+
+                                <p class="mb-3">{{ row.badge_type.description }}</p>
+
+                                <section class="badge-evidence-guidance mb-3"
+                                         aria-labelledby="badge-guidance-{{ row.badge_type.pk }}">
+                                    <h4 id="badge-guidance-{{ row.badge_type.pk }}" class="h6">What you’ll need</h4>
+                                    <p class="small text-body-secondary mb-0">
+                                        {{ row.badge_type.evidence_guidance }}
+                                    </p>
+                                </section>
+
+                                {% if row.application %}
+                                    <dl class="badge-application-meta mb-3">
+                                        {% if row.application.status == "PENDING" %}
+                                            <div>
+                                                <dt>Submitted</dt>
+                                                <dd>{{ row.application.created_at|date:"j F Y" }}</dd>
+                                            </div>
+                                        {% elif row.application.status == "APPROVED" %}
+                                            {% if row.application.reviewed_at %}
+                                                <div>
+                                                    <dt>Approved</dt>
+                                                    <dd>{{ row.application.reviewed_at|date:"j F Y" }}</dd>
+                                                </div>
+                                            {% endif %}
+                                            {% if row.application.expires_on %}
+                                                <div>
+                                                    <dt>Recheck date</dt>
+                                                    <dd>{{ row.application.expires_on|date:"j F Y" }}</dd>
+                                                </div>
+                                            {% endif %}
+                                        {% elif row.application.status == "REJECTED" %}
+                                            {% if row.application.rejection_reason %}
+                                                <div class="badge-application-reason">
+                                                    <dt>Review feedback</dt>
+                                                    <dd>{{ row.application.rejection_reason|linebreaksbr }}</dd>
+                                                </div>
+                                            {% endif %}
+                                        {% elif row.application.status == "EXPIRED" %}
+                                            {% if row.application.expires_on %}
+                                                <div>
+                                                    <dt>Expired</dt>
+                                                    <dd>{{ row.application.expires_on|date:"j F Y" }}</dd>
+                                                </div>
+                                            {% endif %}
+                                            {% if row.application.rejection_reason %}
+                                                <div class="badge-application-reason">
+                                                    <dt>Review note</dt>
+                                                    <dd>{{ row.application.rejection_reason|linebreaksbr }}</dd>
+                                                </div>
+                                            {% endif %}
+                                        {% endif %}
+                                    </dl>
+                                    {% if row.application.status == "PENDING" %}
+                                        <p class="small text-body-secondary mb-0">
+                                            Your application is being reviewed. You can withdraw it while it is pending.
+                                        </p>
+                                    {% endif %}
+                                {% endif %}
+
+                                <div class="badge-application-actions d-flex flex-wrap gap-2 mt-auto pt-3">
+                                    {% if row.application.status == "PENDING" %}
+                                        <a class="btn btn-outline-danger"
+                                           href="{% url 'tutors:badge_application_withdraw' row.application.pk %}">
+                                            Withdraw application
+                                        </a>
+                                    {% elif row.badge_type.active %}
+                                        {% if not row.application or row.application.status != "PENDING" %}
+                                            <a class="btn btn-primary"
+                                               href="{% url 'tutors:badge_application_add' row.badge_type.pk %}">
+                                                {% if row.application %}Apply again{% else %}Apply for badge{% endif %}
+                                            </a>
+                                        {% endif %}
+                                    {% else %}
+                                        <p class="small text-body-secondary mb-0">
+                                            Applications for this badge are currently closed.
+                                        </p>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </article>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
     {% else %}
-        <p>No badge types are available.</p>
+        <section class="surface-empty" role="status" aria-labelledby="badges-empty-heading">
+            <h2 id="badges-empty-heading" class="h5">No badges are available</h2>
+            <p class="mb-0">There are currently no badge types to apply for. Check back later.</p>
+        </section>
     {% endif %}
 {% endblock %}

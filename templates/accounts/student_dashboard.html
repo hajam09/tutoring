@@ -36,7 +36,7 @@
                  class="mt-4"
                  aria-labelledby="request-parent-heading">
             <h2 id="request-parent-heading">Link to a parent</h2>
-            <form method="post" action="{% url 'accounts:request_parent_link' %}">
+            <form method="post" action="{% url 'accounts:request_parent_link' %}" class="form-panel col-12 col-lg-7">
                 {% csrf_token %}
                 {% include "shared/form_fields.html" with form=parent_code_form %}
                 <button class="btn btn-primary" type="submit">Request parent link</button>

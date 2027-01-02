@@ -11,14 +11,17 @@ from django.utils.html import format_html
 
 from .forms import TutorBadgeReviewForm
 from .models import (
+    AvailabilitySlot,
     BadgeType,
     Education,
+    Favourite,
     Subject,
     SubjectOffered,
     TeachingFeature,
     TutorBadge,
-    TutorQualification,
     TutorBadgeAudit,
+    TutorProfile,
+    TutorQualification,
 )
 from .services import has_valid_badge
 
@@ -354,3 +357,87 @@ class SubjectOfferedAdmin(admin.ModelAdmin):
     list_display = ("tutor", "subject", "level", "price_per_hour")
     list_filter = ("level", "subject")
     search_fields = ("tutor__user__email", "subject__name")
+
+
+class ReadOnlyAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(
+            field.name
+            for field in (*self.model._meta.fields, *self.model._meta.many_to_many)
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(TutorProfile)
+class TutorProfileAdmin(ReadOnlyAdmin):
+    list_display = (
+        "user",
+        "is_published",
+        "is_hidden",
+        "teaches_online",
+        "teaches_in_person",
+        "town",
+    )
+    list_filter = (
+        "is_published",
+        "is_hidden",
+        "teaches_online",
+        "teaches_in_person",
+    )
+    search_fields = ("user__email", "user__first_name", "user__last_name", "town")
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+
+@admin.register(Favourite)
+class FavouriteAdmin(ReadOnlyAdmin):
+    list_display = ("user", "tutor", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("user__email", "tutor__user__email")
+
+
+@admin.register(AvailabilitySlot)
+class AvailabilitySlotAdmin(ReadOnlyAdmin):
+    list_display = ("tutor", "day", "period")
+    list_filter = ("day", "period")
+    search_fields = ("tutor__user__email",)
+
+
+@admin.register(TutorBadgeAudit)
+class TutorBadgeAuditAdmin(ReadOnlyAdmin):
+    list_display = (
+        "badge_code",
+        "tutor_profile_id",
+        "previous_status",
+        "new_status",
+        "changed_by",
+        "created_at",
+    )
+    list_filter = ("badge_code", "previous_status", "new_status", "created_at")
+    search_fields = ("badge_code", "reason", "changed_by__email")
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("tutors.review_badges")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)

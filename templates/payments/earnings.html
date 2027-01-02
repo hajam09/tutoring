@@ -4,7 +4,7 @@
 
 {% block content %}
     <h1>Tutor earnings</h1>
-    <form method="get" class="row g-2 align-items-end mb-4">
+    <form method="get" class="surface-panel row g-2 align-items-end mb-4">
         <div class="col-auto">
             <label class="form-label" for="id_month">Month</label>
             <input class="form-control"
@@ -18,6 +18,8 @@
         </div>
     </form>
 
+    <section class="surface-panel mb-3" aria-labelledby="monthly-earnings-heading">
+    <h2 id="monthly-earnings-heading" class="h5">Monthly earnings</h2>
     <div class="table-responsive">
         <table class="table">
             <caption>Earnings for {{ month }}</caption>
@@ -51,5 +53,9 @@
             </tbody>
         </table>
     </div>
-    <p>Total outstanding: £{{ totals.outstanding_total|floatformat:2 }}</p>
+    </section>
+    <p class="payment-summary">
+        <span>Total outstanding</span>
+        <strong class="payment-summary-amount">£{{ totals.outstanding_total|floatformat:2 }}</strong>
+    </p>
 {% endblock %}

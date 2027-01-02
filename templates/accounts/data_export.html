@@ -9,7 +9,7 @@
         to download a ZIP file containing the available account data and uploads.
         Private reports are not included.
     </p>
-    <form method="post" class="col-lg-7">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary" type="submit">Download data</button>

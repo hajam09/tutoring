@@ -7,7 +7,7 @@
     <h1>Edit public tutor profile</h1>
     <div class="row g-4">
         <div class="col-lg-7">
-            <form method="post" enctype="multipart/form-data" class="vstack gap-3">
+            <form method="post" enctype="multipart/form-data" class="form-panel vstack gap-3">
                 {% csrf_token %}
                 {% include "shared/form_fields.html" with form=form %}
                 <button class="btn btn-primary align-self-start" type="submit">
@@ -16,7 +16,7 @@
             </form>
         </div>
         <aside class="col-lg-5" aria-labelledby="profile-preview-heading">
-            <section class="border rounded p-3">
+            <section class="surface-panel">
                 <h2 id="profile-preview-heading">Preview</h2>
                 {% if request.user.picture %}
                     <img class="rounded-circle mb-3"
@@ -124,12 +124,12 @@
         {% if education_entries %}
             <ul class="list-group">
                 {% for entry in education_entries %}
-                    <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
-                        <span>
+                    <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3">
+                        <span class="text-break">
                             {{ entry.qualification }} at {{ entry.school_name }}
                             ({{ entry.start_date|date:"Y" }}&ndash;{% if entry.end_date %}{{ entry.end_date|date:"Y" }}{% else %}Present{% endif %})
                         </span>
-                        <span class="d-flex gap-2">
+                        <span class="d-flex flex-wrap gap-2">
                             <a class="btn btn-sm btn-outline-secondary" href="{% url 'tutors:education_edit' entry.pk %}">Edit</a>
                             <a class="btn btn-sm btn-outline-danger" href="{% url 'tutors:education_delete' entry.pk %}">Delete</a>
                         </span>
@@ -145,12 +145,12 @@
         {% if qualification_entries %}
             <ul class="list-group">
                 {% for qualification in qualification_entries %}
-                    <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
-                        <span>
+                    <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3">
+                        <span class="text-break">
                             {{ qualification.subject.name }}:
                             {{ qualification.get_level_display }}{% if qualification.grade %} ({{ qualification.grade }}){% endif %}
                         </span>
-                        <span class="d-flex gap-2">
+                        <span class="d-flex flex-wrap gap-2">
                             <a class="btn btn-sm btn-outline-secondary" href="{% url 'tutors:qualification_edit' qualification.pk %}">Edit</a>
                             <a class="btn btn-sm btn-outline-danger" href="{% url 'tutors:qualification_delete' qualification.pk %}">Delete</a>
                         </span>
@@ -166,13 +166,13 @@
             <p>From £{{ lowest_price|floatformat:2 }} per hour</p>
             <ul class="list-group">
                 {% for offer in subject_offers %}
-                    <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
-                        <span>
+                    <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3">
+                        <span class="text-break">
                             {{ offer.subject.name }}:
                             {{ offer.get_level_display }} &mdash;
                             £{{ offer.price_per_hour|floatformat:2 }} per hour
                         </span>
-                        <span class="d-flex gap-2">
+                        <span class="d-flex flex-wrap gap-2">
                             <a class="btn btn-sm btn-outline-secondary" href="{% url 'tutors:subject_offer_edit' offer.pk %}">Edit</a>
                             <a class="btn btn-sm btn-outline-danger" href="{% url 'tutors:subject_offer_delete' offer.pk %}">Delete</a>
                         </span>

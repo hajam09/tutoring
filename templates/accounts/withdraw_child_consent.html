@@ -8,7 +8,7 @@
         Withdrawing consent will deactivate {{ child.public_name }}'s account
         and cancel their future lessons.
     </p>
-    <form method="post">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-danger" type="submit">Withdraw consent</button>

@@ -4,89 +4,179 @@
 {% block title %}Parent dashboard | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Parent dashboard</h1>
-    <p>Welcome, {{ user.get_full_name }}. Manage linked accounts and lesson arrangements here.</p>
-    {% if parent_link_code %}
-        <section aria-labelledby="parent-link-code-heading">
-            <h2 id="parent-link-code-heading">Your link code</h2>
-            <p class="fs-4 fw-semibold">{{ parent_link_code }}</p>
-            <a class="btn btn-outline-secondary"
-               href="{% url 'accounts:confirm_parent_link_code_regeneration' %}">
-                Regenerate code
-            </a>
-        </section>
-    {% endif %}
-    {% if pending_parent_links %}
-        <section class="mt-4" aria-labelledby="pending-parent-links-heading">
-            <h2 id="pending-parent-links-heading">Link requests</h2>
-            {% for link in pending_parent_links %}
-                <article class="surface-panel mb-3">
-                    <p class="mb-3">{{ link.student.public_name }}</p>
-                    <form method="post"
-                          action="{% url 'accounts:decide_parent_link' link.pk 'approved' %}"
-                          class="d-inline">
-                        {% csrf_token %}
-                        <button class="btn btn-primary" type="submit">Approve</button>
-                    </form>
-                    <form method="post"
-                          action="{% url 'accounts:decide_parent_link' link.pk 'rejected' %}"
-                          class="d-inline">
-                        {% csrf_token %}
-                        <button class="btn btn-outline-danger" type="submit">Reject</button>
-                    </form>
-                </article>
-            {% endfor %}
-        </section>
-    {% endif %}
-    {% if approved_children %}
-        <section class="mt-4" aria-labelledby="children-heading">
-            <h2 id="children-heading">Your children</h2>
-            {% for child in approved_children %}
-                <article class="surface-panel mb-3">
-                    <a class="d-flex align-items-center gap-3 text-decoration-none"
-                       href="{% url 'accounts:parent_child_detail' child.student_profile.uuid %}">
-                        {% if child.picture %}
-                            <img class="rounded-circle"
-                                 src="{% url 'accounts:profile_picture' child.pk %}"
-                                 alt="{{ child.get_full_name }}"
-                                 width="64"
-                                 height="64">
-                        {% else %}
-                            <img class="rounded-circle"
-                                 src="{% static 'images/default-avatar.svg' %}"
-                                 alt="Default profile picture"
-                                 width="64"
-                                 height="64">
-                        {% endif %}
-                        <span>
-                            <span class="d-block fw-semibold">{{ child.get_full_name }}</span>
-                            <span>{{ child.student_profile.is_minor|yesno:"Minor,Adult" }}</span>
-                        </span>
-                    </a>
-                    <form method="post"
-                          action="{% url 'accounts:resend_child_setup_email' child.pk %}">
-                        {% csrf_token %}
-                        <button class="btn btn-outline-secondary" type="submit">
-                            Resend password setup email
-                        </button>
-                    </form>
-                </article>
-            {% endfor %}
-        </section>
-    {% elif parent_link_code %}
-        <section class="mt-4" aria-labelledby="no-children-heading">
-            <h2 id="no-children-heading">No children linked yet</h2>
-            <p>
-                Share your link code with a student to link accounts, or add a
-                child under 13 from your dashboard.
-            </p>
-        </section>
-    {% endif %}
-    {% if user.is_email_verified %}
-        <p class="mt-4">
-            <a class="btn btn-primary" href="{% url 'accounts:register_child' %}">
-                Register a child under 13
-            </a>
-        </p>
-    {% endif %}
+    <div class="parent-dashboard">
+        <header class="parent-dashboard-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Family</p>
+                <h1 class="h2 mb-2">Parent dashboard</h1>
+                <p class="text-body-secondary mb-0">
+                    Welcome, {{ user.get_full_name }}. Manage link requests and connected student accounts here.
+                </p>
+            </div>
+            {% if user.is_email_verified %}
+                <a class="btn btn-primary flex-shrink-0"
+                   href="{% url 'accounts:register_child' %}">
+                    Register a child under 13
+                </a>
+            {% endif %}
+        </header>
+
+        {% if not user.is_email_verified %}
+            <div class="alert alert-warning parent-dashboard-verification" role="status">
+                <h2 class="h6 mb-1">Verify your email to manage parent links</h2>
+                <p class="mb-2">
+                    Verify your email address to view your link code, manage requests and register a child.
+                </p>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'accounts:resend_verification' %}">
+                    Resend verification email
+                </a>
+            </div>
+        {% endif %}
+
+        {% if parent_link_code %}
+            <section class="surface-panel parent-link-code-panel mb-4"
+                     aria-labelledby="parent-link-code-heading">
+                <div class="parent-link-code-content">
+                    <p class="eyebrow mb-2">Account linking</p>
+                    <h2 class="h4 mb-2" id="parent-link-code-heading">Your link code</h2>
+                    <p class="text-body-secondary mb-3">
+                        Share this code with the student who should link their account to yours.
+                    </p>
+                    <p class="parent-link-code-value mb-0">
+                        <span class="visually-hidden">Parent link code: </span>
+                        <code>{{ parent_link_code }}</code>
+                    </p>
+                </div>
+                <a class="btn btn-outline-secondary flex-shrink-0"
+                   href="{% url 'accounts:confirm_parent_link_code_regeneration' %}">
+                    Regenerate code
+                </a>
+            </section>
+        {% endif %}
+
+        {% if pending_parent_links %}
+            <section class="parent-dashboard-section"
+                     aria-labelledby="pending-parent-links-heading">
+                <header class="parent-dashboard-section-header mb-3">
+                    <div>
+                        <h2 class="h4 mb-1" id="pending-parent-links-heading">Link requests</h2>
+                        <p class="text-body-secondary mb-0">
+                            {{ pending_parent_links|length }} request{{ pending_parent_links|length|pluralize }}
+                            awaiting your response.
+                        </p>
+                    </div>
+                </header>
+                <div class="parent-dashboard-request-list">
+                    {% for link in pending_parent_links %}
+                        <article class="surface-panel parent-dashboard-request">
+                            <div>
+                                <p class="small text-body-secondary mb-1">Request from</p>
+                                <h3 class="h5 mb-1">{{ link.student.public_name }}</h3>
+                                <p class="small text-body-secondary mb-0">
+                                    Received {{ link.requested_at|date:"j M Y" }}
+                                </p>
+                            </div>
+                            <div class="parent-dashboard-request-actions">
+                                <form method="post"
+                                      action="{% url 'accounts:decide_parent_link' link.pk 'approved' %}">
+                                    {% csrf_token %}
+                                    <button class="btn btn-primary"
+                                            type="submit"
+                                            aria-label="Approve link request from {{ link.student.public_name }}">
+                                        Approve
+                                    </button>
+                                </form>
+                                <form method="post"
+                                      action="{% url 'accounts:decide_parent_link' link.pk 'rejected' %}">
+                                    {% csrf_token %}
+                                    <button class="btn btn-outline-danger"
+                                            type="submit"
+                                            aria-label="Reject link request from {{ link.student.public_name }}">
+                                        Reject
+                                    </button>
+                                </form>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            </section>
+        {% endif %}
+
+        {% if approved_children %}
+            <section class="parent-dashboard-section"
+                     aria-labelledby="children-heading">
+                <header class="parent-dashboard-section-header mb-3">
+                    <div>
+                        <h2 class="h4 mb-1" id="children-heading">Your children</h2>
+                        <p class="text-body-secondary mb-0">
+                            {{ approved_children|length }} student{{ approved_children|length|pluralize }}
+                            linked to your account.
+                        </p>
+                    </div>
+                </header>
+                <div class="row row-cols-1 row-cols-md-2 g-3">
+                    {% for child in approved_children %}
+                        <div class="col">
+                            <article class="surface-panel parent-dashboard-child h-100">
+                                <a class="parent-dashboard-child-profile"
+                                   href="{% url 'accounts:parent_child_detail' child.student_profile.uuid %}">
+                                    {% if child.picture %}
+                                        <img class="parent-dashboard-child-avatar rounded-circle"
+                                             src="{% url 'accounts:profile_picture' child.pk %}"
+                                             alt=""
+                                             width="64" height="64">
+                                    {% else %}
+                                        <img class="parent-dashboard-child-avatar rounded-circle"
+                                             src="{% static 'images/default-avatar.svg' %}"
+                                             alt=""
+                                             width="64" height="64">
+                                    {% endif %}
+                                    <span class="parent-dashboard-child-info">
+                                        <span class="parent-dashboard-child-name">{{ child.get_full_name }}</span>
+                                        <span class="badge text-bg-light border text-body">
+                                            {% if child.student_profile.is_minor %}Minor{% else %}Adult{% endif %}
+                                        </span>
+                                        <span class="parent-dashboard-child-link">View student details</span>
+                                    </span>
+                                </a>
+                                {% if not child.is_email_verified and not child.has_usable_password %}
+                                    <form class="parent-dashboard-setup-form"
+                                          method="post"
+                                          action="{% url 'accounts:resend_child_setup_email' child.pk %}">
+                                        {% csrf_token %}
+                                        <button class="btn btn-outline-secondary"
+                                                type="submit">
+                                            Resend password setup email
+                                        </button>
+                                    </form>
+                                {% endif %}
+                            </article>
+                        </div>
+                    {% endfor %}
+                </div>
+            </section>
+        {% elif parent_link_code %}
+            <section class="surface-empty parent-dashboard-empty"
+                     aria-labelledby="no-children-heading"
+                     role="status">
+                <h2 class="h5" id="no-children-heading">No children linked yet</h2>
+                <p>
+                    Share your link code with a student to link accounts, or add a
+                    child under 13 from your dashboard.
+                </p>
+                <a class="btn btn-outline-primary"
+                   href="{% url 'accounts:register_child' %}">
+                    Register a child under 13
+                </a>
+            </section>
+        {% elif user.is_email_verified and not pending_parent_links %}
+            <div class="surface-empty parent-dashboard-empty" role="status">
+                <h2 class="h5">No linked accounts yet</h2>
+                <p class="mb-0">
+                    Register a child under 13 or share a link code once one is available.
+                </p>
+            </div>
+        {% endif %}
+    </div>
 {% endblock %}

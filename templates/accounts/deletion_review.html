@@ -4,7 +4,7 @@
 
 {% block content %}
     <h1>Review deletion request</h1>
-    <dl>
+    <dl class="account-details-list col-12 col-lg-8">
         <dt>Account</dt>
         <dd>{{ deletion_request.user.email|default:"Anonymised account" }}</dd>
         <dt>Requested by</dt>
@@ -12,7 +12,7 @@
         <dt>Submitted</dt>
         <dd>{{ deletion_request.created_at|date:"j F Y, H:i" }}</dd>
     </dl>
-    <form method="post" class="col-lg-7">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary" type="submit">Record decision</button>

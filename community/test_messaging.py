@@ -127,6 +127,39 @@ class MessagingTests(TestCase):
             body=body,
         )
 
+    def test_conversation_page_has_clear_participants_thread_and_composer(self):
+        conversation = self.create_conversation()
+        conversation_url = reverse(
+            "community:conversation",
+            args=(conversation.pk,),
+        )
+
+        self.client.force_login(self.student)
+        response = self.client.get(conversation_url)
+        self.assertContains(
+            response,
+            f"Messages with {self.tutor_user.public_name}",
+        )
+        self.assertContains(response, "No messages yet")
+        self.assertContains(response, "Send message")
+        self.assertContains(response, 'aria-describedby="id_body_help"')
+
+        self.send(conversation, self.student, "A message in the thread.")
+        response = self.client.get(conversation_url)
+        self.assertContains(response, "A message in the thread.")
+        self.assertContains(response, "You")
+        self.assertContains(response, 'class="conversation-message is-own"')
+        self.assertNotContains(response, "Report this message")
+
+        self.client.force_login(self.tutor_user)
+        response = self.client.get(conversation_url)
+        self.assertContains(
+            response,
+            f"Conversation with {self.student.public_name}",
+        )
+        self.assertContains(response, 'class="conversation-message is-other"')
+        self.assertContains(response, "Report this message")
+
     def test_student_and_tutor_can_message_and_notification_omits_text(self):
         url = reverse(
             "community:start_tutor_conversation",
@@ -270,6 +303,8 @@ class MessagingTests(TestCase):
         self.client.force_login(stranger)
         response = self.client.get(reverse("community:messages"))
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No conversations yet")
+        self.assertContains(response, "Find a tutor to message")
         self.assertNotContains(response, "Adult thread.")
         self.assertEqual(
             self.client.get(
@@ -284,6 +319,9 @@ class MessagingTests(TestCase):
         self.client.force_login(self.student)
         response = self.client.get(reverse("community:messages"))
         self.assertContains(response, "Taylor T.")
+        self.assertContains(response, "Adult thread.")
+        self.assertContains(response, 'class="conversation-list-item"')
+        self.assertContains(response, "Last activity")
         self.assertEqual(
             self.client.get(
                 reverse(
@@ -299,6 +337,13 @@ class MessagingTests(TestCase):
         self.client.force_login(self.parent)
         response = self.client.get(reverse("community:messages"))
         self.assertContains(response, "Minor thread.")
+        self.assertContains(response, f"Tutor: {self.tutor_user.public_name}")
+        self.assertContains(response, f"Student: {self.minor.public_name}")
+        self.assertContains(response, "Open conversation with")
+        self.assertContains(
+            response,
+            "An approved parent may also view these messages.",
+        )
         self.link.status = ParentLink.Status.ENDED
         self.link.ended_at = timezone.now()
         self.link.save(update_fields=("status", "ended_at", "updated_at"))

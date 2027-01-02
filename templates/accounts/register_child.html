@@ -3,17 +3,69 @@
 {% block title %}Register a child | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Register a child under 13</h1>
-    <p>We'll email your child a link to set their password and verify their email.</p>
-    <p>
-        Read the <a href="{% url 'accounts:terms' %}">Terms</a> and
-        <a href="{% url 'accounts:privacy' %}">Privacy notice</a> for the child.
-    </p>
-    <form method="post" class="vstack gap-3">
-        {% csrf_token %}
-        {% include "shared/form_fields.html" with form=form %}
-        <button class="btn btn-primary align-self-start" type="submit">
-            Create child account
-        </button>
-    </form>
+    <div class="child-registration-page">
+        <header class="child-registration-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Family</p>
+                <h1 class="h2 mb-2">Register a child under 13</h1>
+                <p class="text-body-secondary mb-0">
+                    Create a student account for your child and connect it to your parent account.
+                </p>
+            </div>
+            <a class="btn btn-outline-secondary flex-shrink-0"
+               href="{% url 'accounts:parent_dashboard' %}">
+                Parent dashboard
+            </a>
+        </header>
+
+        <div class="row g-4 align-items-start">
+            <div class="col-12 col-lg-8">
+                <form method="post" class="form-panel child-registration-form vstack gap-3">
+                    {% csrf_token %}
+                    <div>
+                        <h2 class="h5 mb-1">Child's information and consent</h2>
+                        <p class="text-body-secondary mb-0">
+                            Enter your child's details, then confirm your consent and acceptance of the child terms.
+                        </p>
+                    </div>
+
+                    {% include "shared/form_fields.html" with form=form %}
+
+                    <div class="child-registration-actions">
+                        <button class="btn btn-primary" type="submit">
+                            Create account and send setup link
+                        </button>
+                        <a class="btn btn-outline-secondary"
+                           href="{% url 'accounts:parent_dashboard' %}">
+                            Cancel
+                        </a>
+                    </div>
+                </form>
+            </div>
+
+            <aside class="col-12 col-lg-4" aria-labelledby="child-registration-guidance-heading">
+                <section class="surface-panel child-registration-guidance">
+                    <h2 class="h5 mb-3" id="child-registration-guidance-heading">What happens next</h2>
+                    <ol class="mb-0 ps-3">
+                        <li class="mb-2">We create the student account and link it to your parent account.</li>
+                        <li class="mb-2">We send a setup link to the child's email address.</li>
+                        <li>The child uses that link to set a password and verify their email.</li>
+                    </ol>
+                </section>
+
+                <div class="alert alert-info mt-3 mb-0" role="note">
+                    <p class="fw-semibold mb-1">Please review the child terms</p>
+                    <p class="mb-2">
+                        Read the
+                        <a href="{% url 'accounts:terms' %}">Terms</a> and
+                        <a href="{% url 'accounts:privacy' %}">Privacy notice</a>
+                        before confirming consent.
+                    </p>
+                    <p class="small mb-0">
+                        Use an email address your child can access; the setup link will be sent there.
+                    </p>
+                </div>
+            </aside>
+        </div>
+    </div>
 {% endblock %}

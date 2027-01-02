@@ -955,6 +955,14 @@ class AuthenticationAndDashboardTests(TestCase):
         self.client.force_login(user)
         new_password = "New-Mountain-58-Window!"
 
+        response = self.client.get(reverse("accounts:password_change"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Account security")
+        self.assertContains(response, "Password details")
+        self.assertContains(response, "Back to your profile")
+        self.assertContains(response, 'name="old_password"')
+        self.assertContains(response, 'name="new_password1"')
+
         response = self.client.post(
             reverse("accounts:password_change"),
             {
@@ -972,6 +980,13 @@ class AuthenticationAndDashboardTests(TestCase):
     def test_password_reset_flow_and_reused_link(self):
         user = self.create_user()
         reset_url = reverse("accounts:password_reset")
+
+        response = self.client.get(reset_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Reset your password")
+        self.assertContains(response, "Send reset instructions")
+        self.assertContains(response, "What happens next")
+        self.assertContains(response, "Back to log in")
 
         response = self.client.post(
             reset_url,
@@ -1993,6 +2008,8 @@ class ParentLinkCodeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, unverified_code)
         self.assertNotContains(response, "Regenerate code")
+        self.assertContains(response, "Verify your email to manage parent links")
+        self.assertContains(response, "Resend verification email")
 
     def test_admin_displays_parent_code_read_only(self):
         admin = User.objects.create_superuser(
@@ -2019,7 +2036,14 @@ class ParentLinkCodeTests(TestCase):
         old_code = self.parent_profile.link_code
 
         self.assertEqual(self.client.get(regenerate_url).status_code, 405)
-        self.assertEqual(self.client.get(confirm_url).status_code, 200)
+        confirm_response = self.client.get(confirm_url)
+        self.assertEqual(confirm_response.status_code, 200)
+        self.assertContains(confirm_response, "What happens when you regenerate it")
+        self.assertContains(
+            confirm_response,
+            "Existing parent-student links will remain unchanged.",
+        )
+        self.assertContains(confirm_response, "Keep current code")
         response = self.client.post(regenerate_url, {"confirm": "yes"})
 
         self.assertEqual(response.status_code, 302)
@@ -2410,6 +2434,17 @@ class ParentChildAccountTests(TestCase):
             data or self.registration_data(),
         )
 
+    def test_registration_page_explains_setup_email_and_consent(self):
+        response = self.client.get(reverse("accounts:register_child"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "What happens next")
+        self.assertContains(response, "The child uses that link to set a password")
+        self.assertContains(response, "Use an email address your child can access")
+        self.assertContains(response, reverse("accounts:terms"))
+        self.assertContains(response, reverse("accounts:privacy"))
+        self.assertContains(response, "Create account and send setup link")
+
     def test_parent_creates_child_with_consent_and_setup_email(self):
         response = self.register_child()
         self.assertRedirects(response, reverse("accounts:parent_dashboard"))
@@ -2578,6 +2613,8 @@ class ParentDashboardChildrenTests(TestCase):
         )
         self.assertContains(response, "Share your link code")
         self.assertContains(response, "Register a child under 13")
+        self.assertContains(response, "parent-dashboard-header")
+        self.assertContains(response, "parent-link-code-panel")
 
     def test_dashboard_lists_one_and_several_children_with_pictures_and_age(self):
         minor, _ = self.create_child(

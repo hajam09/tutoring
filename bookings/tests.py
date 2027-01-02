@@ -730,8 +730,11 @@ class LessonRequestTests(LessonFixtureMixin, TestCase):
         self.client.force_login(self.tutor_user)
         tutor_response = self.client.get(detail_url)
         self.assertEqual(tutor_response.status_code, 200)
+        self.assertContains(tutor_response, f"{self.subject.name} lesson")
         self.assertContains(tutor_response, "Child")
         self.assertNotContains(tutor_response, "StudentPrivate")
+        self.assertContains(tutor_response, "A lesson request is waiting for your response.")
+        self.assertContains(tutor_response, "Review requests and respond")
         other_tutor = User.objects.create_user(
             email="lesson.detail.other.tutor@example.com",
             role=User.Role.TUTOR,
@@ -749,7 +752,12 @@ class LessonRequestTests(LessonFixtureMixin, TestCase):
         self.client.force_login(self.tutor_user)
         self.assertEqual(self.client.get(self.request_url()).status_code, 403)
         self.client.force_login(self.student)
-        self.assertEqual(self.client.get(self.request_url()).status_code, 200)
+        response = self.client.get(self.request_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Back to tutor profile")
+        self.assertContains(response, "Preferred date and time")
+        self.assertContains(response, "UK local time")
+        self.assertContains(response, "What happens next")
         response = self.client.post(self.request_url(), self.form_data())
         lesson = Lesson.objects.get()
         self.assertRedirects(
@@ -760,6 +768,24 @@ class LessonRequestTests(LessonFixtureMixin, TestCase):
             reverse("bookings:lesson_detail", kwargs={"lesson_id": lesson.pk}),
         )
         self.assertContains(response, "£40.00")
+
+    def test_parent_request_form_places_student_first_and_explains_selection(self):
+        child = self.create_student(
+            "request.form.child@example.com",
+            date_of_birth=timezone.localdate() - timedelta(days=12 * 365),
+        )
+        self.link(child)
+        self.client.force_login(self.parent)
+
+        response = self.client.get(self.request_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(response.context["form"].fields),
+            ["student", "subject", "level", "start_at", "duration_minutes"],
+        )
+        self.assertContains(response, "Student attending the lesson")
+        self.assertContains(response, "current approved link")
 
 
 class LessonDecisionTests(LessonFixtureMixin, TestCase):
@@ -838,6 +864,11 @@ class LessonDecisionTests(LessonFixtureMixin, TestCase):
         response = self.client.get(self.decision_url())
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "£40.00")
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(
+            response,
+            "Accepting confirms the lesson at the proposed time and agreed price",
+        )
         self.assertEqual(
             self.client.post(self.decision_url(), {}).status_code,
             200,
@@ -861,6 +892,17 @@ class LessonDecisionTests(LessonFixtureMixin, TestCase):
 
         declined_lesson = self.service_request(
             start_at=self.start_at + timedelta(days=1),
+        )
+        decline_response = self.client.get(
+            self.decision_url(declined_lesson, "decline"),
+        )
+        self.assertContains(
+            decline_response,
+            'aria-describedby="id_decline_reason_help"',
+        )
+        self.assertContains(
+            decline_response,
+            "It will be shared with the student.",
         )
         response = self.client.post(
             self.decision_url(declined_lesson, "decline"),
@@ -1096,6 +1138,7 @@ class LessonDecisionTests(LessonFixtureMixin, TestCase):
         self.client.force_login(self.tutor_user)
         response = self.client.get(reverse("bookings:lesson_requests"))
         self.assertContains(response, "Expired")
+        self.assertContains(response, "1 request in your queue.")
         self.assertContains(response, "Adult")
         self.assertNotContains(response, "Accept")
         self.lesson.refresh_from_db()
@@ -1126,6 +1169,14 @@ class LessonDecisionTests(LessonFixtureMixin, TestCase):
         self.assertContains(response, child.first_name)
         self.assertContains(response, "Under 18")
         self.assertContains(response, "Booked by")
+        self.assertContains(
+            response,
+            f'aria-label="Response options for {child.public_name}"',
+        )
+        self.assertContains(
+            response,
+            f'aria-label="Accept lesson request from {child.public_name}"',
+        )
         self.assertNotContains(response, child.email)
         self.assertNotContains(response, str(child.student_profile.date_of_birth))
         self.assertContains(response, f"£{lesson.amount:.2f}")
@@ -1290,6 +1341,21 @@ class LessonChangeTests(LessonFixtureMixin, TestCase):
             reason=reason,
         )
 
+    def test_reschedule_form_explains_current_lesson_and_proposal_rules(self):
+        self.client.force_login(self.student)
+        response = self.client.get(self.reschedule_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(response, "Current lesson")
+        self.assertContains(
+            response,
+            "The current time remains scheduled until the other participant accepts.",
+        )
+        self.assertContains(response, "at least")
+        self.assertContains(response, 'aria-describedby="id_new_start_at_help"')
+        self.assertContains(response, 'aria-describedby="id_reason_help"')
+
     def test_requested_and_confirmed_lessons_can_be_cancelled_idempotently(self):
         requested = self.service_request(
             start_at=self.start_at + timedelta(days=1),
@@ -1426,6 +1492,13 @@ class LessonChangeTests(LessonFixtureMixin, TestCase):
         self.client.force_login(self.student)
         response = self.client.get(self.cancel_url())
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(response, "Lesson summary")
+        self.assertContains(response, "Before you cancel")
+        self.assertContains(response, "Any pending reschedule requests for this lesson will be closed.")
+        self.assertContains(response, "Confirm cancellation")
+        self.assertContains(response, "shared with the other lesson participant")
+        self.assertContains(response, 'aria-describedby="id_reason_help"')
         response = self.client.post(self.cancel_url(), {"reason": "No longer free."})
         self.assertEqual(response.status_code, 200)
         self.lesson.refresh_from_db()
@@ -1449,6 +1522,18 @@ class LessonChangeTests(LessonFixtureMixin, TestCase):
             repeated_response,
             reverse("bookings:lesson_detail", kwargs={"lesson_id": self.lesson.pk}),
         )
+
+    def test_reschedule_confirmation_page_shows_proposed_time(self):
+        proposal = self.propose(actor=self.student)
+        self.client.force_login(self.tutor_user)
+
+        response = self.client.get(self.decision_url(proposal, "accept"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(response, "Proposed new time")
+        self.assertContains(response, "Accept new time")
+        self.assertNotContains(response, "pending reschedule requests")
 
     def test_reschedule_accept_updates_only_the_time_and_is_repeat_safe(self):
         original_price = self.lesson.price_per_hour
@@ -1855,7 +1940,14 @@ class LessonOutcomeTests(LessonFixtureMixin, TestCase):
     def test_outcome_view_is_tutor_only_confirmed_and_requires_confirmation(self):
         lesson = self.make_confirmed_lesson()
         self.client.force_login(self.tutor_user)
-        self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 200)
+        response = self.client.get(self.outcome_url(lesson))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(response, "Lesson summary")
+        self.assertContains(response, "Who can see the notes?")
+        self.assertContains(response, 'aria-describedby="id_status_help"')
+        self.assertContains(response, 'aria-describedby="id_progress_notes_help"')
+        self.assertContains(response, 'aria-describedby="id_homework_help"')
         response = self.client.post(
             self.outcome_url(lesson),
             {"status": Lesson.Status.COMPLETED},
@@ -1877,6 +1969,12 @@ class LessonOutcomeTests(LessonFixtureMixin, TestCase):
         lesson.refresh_from_db()
         self.assertEqual(lesson.status, Lesson.Status.NO_SHOW)
         self.assertEqual(lesson.progress_notes, "")
+        correction_response = self.client.get(self.outcome_url(lesson))
+        self.assertContains(correction_response, "Correct lesson outcome")
+        self.assertContains(
+            correction_response,
+            "You can correct a recorded outcome within seven days",
+        )
 
         self.client.force_login(self.student)
         self.assertEqual(self.client.get(self.outcome_url(lesson)).status_code, 404)

@@ -10,6 +10,7 @@ from .models import (
     DeletionRequest,
     LegalAcceptance,
     ParentLink,
+    ParentLinkLookupLimit,
     ParentProfile,
     StudentProfile,
     User,
@@ -107,6 +108,27 @@ class ParentLinkAdmin(admin.ModelAdmin):
         "parent__first_name",
         "parent__last_name",
     )
+
+
+@admin.register(ParentLinkLookupLimit)
+class ParentLinkLookupLimitAdmin(admin.ModelAdmin):
+    list_display = ("scope", "window_started_at", "failures")
+    readonly_fields = ("scope", "key", "window_started_at", "failures")
+
+    def has_module_permission(self, request):
+        return request.user.is_active and request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(LegalAcceptance)

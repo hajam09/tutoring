@@ -191,6 +191,9 @@ class NotificationViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["unread_count"], 1)
         self.assertContains(response, "Lesson requested")
+        self.assertContains(response, "Unread")
+        self.assertContains(response, "Mark as read and open")
+        self.assertContains(response, 'class="surface-panel notification-item is-unread"')
         self.assertNotContains(response, "Lesson cancelled")
         self.assertEqual(
             response.headers["Cache-Control"],
@@ -209,12 +212,25 @@ class NotificationViewTests(TestCase):
         self.assertEqual(self.client.post(read_url).status_code, 302)
         self.notification.refresh_from_db()
         self.assertEqual(self.notification.read_at, first_read_at)
+        response = self.client.get(reverse("notifications:list"))
+        self.assertContains(response, "Read")
+        self.assertContains(response, "Open notification")
+        self.assertNotContains(response, "Mark as read and open")
 
         other_url = reverse(
             "notifications:mark_read",
             args=(self.other_notification.pk,),
         )
         self.assertEqual(self.client.post(other_url).status_code, 404)
+
+    def test_empty_inbox_shows_a_clear_empty_state(self):
+        self.client.force_login(self.user)
+        self.notification.delete()
+
+        response = self.client.get(reverse("notifications:list"))
+
+        self.assertContains(response, "You're all caught up")
+        self.assertContains(response, "New notifications will appear here.")
 
     def test_user_can_disable_nonessential_emails(self):
         self.client.force_login(self.user)
@@ -225,6 +241,20 @@ class NotificationViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.user.refresh_from_db()
         self.assertFalse(self.user.email_notifications_enabled)
+
+    def test_email_preferences_explain_nonessential_and_always_sent_emails(self):
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("notifications:preferences"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Email me about non-essential updates")
+        self.assertContains(response, "Clear this option to stop non-essential")
+        self.assertContains(response, "Parent-link updates")
+        self.assertContains(response, "Lesson cancellation notices")
+        self.assertContains(response, "Safeguarding reports")
+        self.assertContains(response, "Back to notifications")
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
 
     def test_export_includes_notifications_and_anonymization_removes_them(self):
         exported = _user_export(self.user)

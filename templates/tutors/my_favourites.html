@@ -4,81 +4,145 @@
 {% block title %}My favourites | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>My favourites</h1>
-    {% if page_obj.object_list %}
-        <div class="row row-cols-1 row-cols-md-2 g-3">
-            {% for tutor in page_obj.object_list %}
-                <div class="col">
-                    <article class="card h-100">
-                        <div class="card-body">
-                            <div class="d-flex gap-3 align-items-start">
-                                {% if tutor.user.picture %}
-                                    <img class="rounded-circle flex-shrink-0"
-                                         src="{% url 'accounts:profile_picture' tutor.user_id %}"
-                                         alt="{{ tutor.user.public_name }}'s profile picture"
-                                         width="80"
-                                         height="80">
-                                {% else %}
-                                    <img class="rounded-circle flex-shrink-0"
-                                         src="{% static 'images/default-avatar.svg' %}"
-                                         alt="Default profile picture"
-                                         width="80"
-                                         height="80">
-                                {% endif %}
-                                <div>
-                                    <h2 class="h4">
-                                        {{ tutor.user.public_name }}
-                                    </h2>
-                                    <p>{{ tutor.summary }}</p>
-                                </div>
-                            </div>
-                            {% if tutor.teaches_in_person %}
-                                <p>In person in {{ tutor.town }}</p>
-                            {% endif %}
-                            {% if tutor.teaches_online %}<p>Online lessons</p>{% endif %}
-                            <p class="fw-semibold">
-                                From £{{ tutor.matching_price|floatformat:2 }} per hour
-                            </p>
-                            {% if tutor.public_badges %}
-                                <h3 class="h6">Badges</h3>
-                                <ul>
-                                    {% for badge in tutor.public_badges %}
-                                        <li>{{ badge.label }}</li>
-                                    {% endfor %}
-                                </ul>
-                            {% endif %}
-                            <a class="btn btn-outline-primary"
-                               href="{% url 'tutors:public_profile' tutor.public_id %}">
-                                View profile
-                            </a>
-                            {% include "tutors/_favourite_control.html" with tutor=tutor %}
-                        </div>
-                    </article>
+    <div class="tutor-favourites-page">
+        <header class="tutor-favourites-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Tutors</p>
+                <h1 class="h2 mb-2">My favourites</h1>
+                <p class="text-body-secondary mb-0">
+                    Keep your saved tutors together so you can compare profiles and return to them later.
+                </p>
+            </div>
+            <a class="btn btn-outline-primary flex-shrink-0"
+               href="{% url 'tutors:search' %}">
+                Browse tutors
+            </a>
+        </header>
+
+        <section aria-labelledby="saved-tutors-heading">
+            <header class="tutor-favourites-list-header mb-3">
+                <div>
+                    <h2 class="h4 mb-1" id="saved-tutors-heading">Saved tutors</h2>
+                    <p class="small text-body-secondary mb-0">
+                        {{ page_obj.paginator.count }} tutor{{ page_obj.paginator.count|pluralize }}
+                    </p>
                 </div>
-            {% endfor %}
-        </div>
-        {% if page_obj.has_other_pages %}
-            <nav aria-label="Favourite pages" class="mt-4">
-                <ul class="pagination">
-                    {% if page_obj.has_previous %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ page_obj.previous_page_number }}">Previous</a>
-                        </li>
-                    {% endif %}
-                    <li class="page-item active" aria-current="page">
-                        <span class="page-link">
-                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
-                        </span>
-                    </li>
-                    {% if page_obj.has_next %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ page_obj.next_page_number }}">Next</a>
-                        </li>
-                    {% endif %}
-                </ul>
-            </nav>
-        {% endif %}
-    {% else %}
-        <p>You have no saved tutors yet.</p>
-    {% endif %}
+            </header>
+
+            {% if page_obj.object_list %}
+                <div class="row row-cols-1 row-cols-lg-2 g-3">
+                    {% for tutor in page_obj.object_list %}
+                        <div class="col">
+                            <article class="card tutor-result h-100">
+                                <div class="card-body d-flex flex-column">
+                                    <div class="d-flex align-items-start gap-3">
+                                        {% if tutor.user.picture %}
+                                            <img class="tutor-result-avatar rounded-circle flex-shrink-0"
+                                                 src="{% url 'accounts:profile_picture' tutor.user_id %}"
+                                                 alt="{{ tutor.user.public_name }}'s profile picture"
+                                                 width="64" height="64">
+                                        {% else %}
+                                            <img class="tutor-result-avatar rounded-circle flex-shrink-0"
+                                                 src="{% static 'images/default-avatar.svg' %}"
+                                                 alt=""
+                                                 width="64" height="64">
+                                        {% endif %}
+                                        <div class="flex-grow-1 tutor-favourite-intro">
+                                            <h3 class="h5 mb-1">
+                                                <a class="tutor-result-name"
+                                                   href="{% url 'tutors:public_profile' tutor.public_id %}">
+                                                    {{ tutor.user.public_name }}
+                                                </a>
+                                            </h3>
+                                            {% if tutor.summary %}
+                                                <p class="tutor-result-summary mb-0">{{ tutor.summary }}</p>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+
+                                    <div class="tutor-result-details mt-3">
+                                        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                                            {% if tutor.teaches_online %}
+                                                <span class="tutor-detail">Online lessons</span>
+                                            {% endif %}
+                                            {% if tutor.teaches_in_person %}
+                                                <span class="tutor-detail">
+                                                    In person{% if tutor.town %} · {{ tutor.town }}{% endif %}
+                                                </span>
+                                            {% endif %}
+                                        </div>
+                                        <p class="tutor-result-price mb-0">
+                                            {% if tutor.matching_price %}
+                                                <strong>From £{{ tutor.matching_price|floatformat:2 }} per hour</strong>
+                                            {% else %}
+                                                <span class="text-body-secondary">View profile for rates</span>
+                                            {% endif %}
+                                        </p>
+                                    </div>
+
+                                    {% if tutor.public_badges %}
+                                        <ul class="tutor-result-badges list-unstyled d-flex flex-wrap gap-2 mt-3 mb-0"
+                                            aria-label="Tutor badges">
+                                            {% for badge in tutor.public_badges %}
+                                                <li>
+                                                    <span class="badge text-bg-light border text-body">
+                                                        {{ badge.label }}
+                                                    </span>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    {% endif %}
+
+                                    <div class="tutor-result-actions d-flex flex-wrap align-items-center gap-2 mt-auto pt-3">
+                                        <a class="btn btn-primary"
+                                           href="{% url 'tutors:public_profile' tutor.public_id %}">
+                                            View profile
+                                        </a>
+                                        {% include "tutors/_favourite_control.html" with tutor=tutor %}
+                                    </div>
+                                </div>
+                            </article>
+                        </div>
+                    {% endfor %}
+                </div>
+
+                {% if page_obj.has_other_pages %}
+                    <nav aria-label="Saved tutor pages" class="mt-4">
+                        <ul class="pagination">
+                            {% if page_obj.has_previous %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ page_obj.previous_page_number }}">
+                                        Previous tutors
+                                    </a>
+                                </li>
+                            {% endif %}
+                            <li class="page-item active" aria-current="page">
+                                <span class="page-link">
+                                    Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                                </span>
+                            </li>
+                            {% if page_obj.has_next %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ page_obj.next_page_number }}">
+                                        More tutors
+                                    </a>
+                                </li>
+                            {% endif %}
+                        </ul>
+                    </nav>
+                {% endif %}
+            {% else %}
+                <div class="surface-empty tutor-favourites-empty" role="status">
+                    <h3 class="h5">No saved tutors yet</h3>
+                    <p>Save tutors from search results or their profiles to find them here again.</p>
+                    <a class="btn btn-primary"
+                       href="{% url 'tutors:search' %}">
+                        Find a tutor
+                    </a>
+                </div>
+            {% endif %}
+        </section>
+    </div>
 {% endblock %}

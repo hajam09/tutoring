@@ -3,14 +3,54 @@
 {% block title %}Email preferences | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Email preferences</h1>
-    <p>
-        Safety, account and cancellation emails are always sent. You can turn
-        off other notification emails below.
-    </p>
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        {% include "shared/form_fields.html" with form=form %}
-        <button class="btn btn-primary" type="submit">Save preferences</button>
-    </form>
+    <div class="email-preferences-page">
+        <header class="email-preferences-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Account</p>
+                <h1 class="h2 mb-2">Email preferences</h1>
+                <p class="text-body-secondary mb-0">
+                    Choose which notification emails you receive.
+                </p>
+            </div>
+            <a class="btn btn-outline-secondary flex-shrink-0"
+               href="{% url 'notifications:list' %}">
+                Back to notifications
+            </a>
+        </header>
+
+        <div class="row g-4 align-items-start">
+            <div class="col-12 col-lg-7">
+                <form method="post" class="form-panel email-preferences-form">
+                    {% csrf_token %}
+                    <h2 class="h5 mb-2">Non-essential updates</h2>
+                    <p class="text-body-secondary">
+                        Turn off non-essential notification emails while keeping important account
+                        and safety updates enabled.
+                    </p>
+                    {% include "shared/form_fields.html" with form=form %}
+                    <div class="email-preferences-actions">
+                        <button class="btn btn-primary" type="submit">
+                            Save email preferences
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <aside class="col-12 col-lg-5" aria-label="Email delivery information">
+                <section class="surface-panel email-preferences-essential"
+                         aria-labelledby="essential-email-heading">
+                    <h2 class="h5 mb-2" id="essential-email-heading">Always sent</h2>
+                    <p class="text-body-secondary">
+                        These emails are sent regardless of this preference:
+                    </p>
+                    <ul class="mb-0">
+                        <li>Parent-link updates</li>
+                        <li>Lesson cancellation notices</li>
+                        <li>Contact enquiries</li>
+                        <li>Safeguarding reports</li>
+                    </ul>
+                </section>
+            </aside>
+        </div>
+    </div>
 {% endblock %}

@@ -3,76 +3,113 @@
 {% block title %}Notifications | Tutoring{% endblock %}
 
 {% block content %}
-    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-3 mb-4">
-        <div>
-            <h1>Notifications</h1>
-            <p class="mb-0">Review updates about your account and tutoring activity.</p>
-        </div>
-        <div class="d-flex align-items-center gap-3">
-            <span class="badge text-bg-secondary">Unread: {{ unread_count }}</span>
-            <a href="{% url 'notifications:preferences' %}">Email preferences</a>
-        </div>
-    </div>
+    <div class="notification-page">
+        <header class="notification-page-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Account</p>
+                <h1 class="h2 mb-2">Notifications</h1>
+                <p class="text-body-secondary mb-0">
+                    Keep up with updates about your account and tutoring activity.
+                </p>
+            </div>
+            <div class="notification-page-actions">
+                <p class="notification-unread-summary mb-0">
+                    <span class="badge {% if unread_count %}text-bg-primary{% else %}text-bg-light border text-body-secondary{% endif %}">
+                        {{ unread_count }}
+                    </span>
+                    unread
+                </p>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'notifications:preferences' %}">
+                    Email preferences
+                </a>
+            </div>
+        </header>
 
-    {% if page_obj.object_list %}
-        <div class="list-group">
-            {% for notification in page_obj %}
-                <article class="list-group-item">
-                    <div class="d-flex flex-column flex-sm-row justify-content-between gap-2">
-                        <div>
-                            <h2 class="h6 mb-1">{{ notification.get_type_display }}</h2>
-                            <p class="small text-body-secondary mb-0">
-                                {{ notification.created_at|date:"j M Y, H:i" }}
-                                {% if not notification.read_at %}· Unread{% endif %}
-                            </p>
-                        </div>
-                        {% if not notification.read_at %}
-                            <form method="post"
-                                  action="{% url 'notifications:mark_read' notification.pk %}">
-                                {% csrf_token %}
-                                <button class="btn btn-outline-primary btn-sm" type="submit">
-                                    Mark as read and open
-                                </button>
-                            </form>
-                        {% else %}
-                            <a class="btn btn-outline-primary btn-sm"
-                               href="{{ notification.safe_link }}">
-                                Open
-                            </a>
-                        {% endif %}
-                    </div>
-                </article>
-            {% endfor %}
-        </div>
-        {% if page_obj.paginator.num_pages > 1 %}
-            <nav class="mt-3" aria-label="Notification pages">
-                <ul class="pagination">
-                    {% if page_obj.has_previous %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ page_obj.previous_page_number }}">
-                                Previous
-                            </a>
+        <section aria-labelledby="notification-list-heading">
+            <header class="notification-list-header mb-3">
+                <div>
+                    <h2 class="h4 mb-1" id="notification-list-heading">Inbox</h2>
+                    <p class="text-body-secondary mb-0">
+                        {{ page_obj.paginator.count }} notification{{ page_obj.paginator.count|pluralize }}
+                    </p>
+                </div>
+            </header>
+
+            {% if page_obj.object_list %}
+                <ul class="list-unstyled notification-list">
+                    {% for notification in page_obj %}
+                        <li>
+                            <article class="surface-panel notification-item {% if notification.read_at %}is-read{% else %}is-unread{% endif %}">
+                                <div class="notification-item-main">
+                                    <div class="notification-item-heading">
+                                        <h3 class="h5 mb-0">{{ notification.get_type_display }}</h3>
+                                        {% if notification.read_at %}
+                                            <span class="badge text-bg-light border text-body-secondary">Read</span>
+                                        {% else %}
+                                            <span class="badge text-bg-primary">Unread</span>
+                                        {% endif %}
+                                    </div>
+                                    <time class="notification-item-date"
+                                          datetime="{{ notification.created_at|date:'c' }}">
+                                        {{ notification.created_at|date:"j M Y, H:i" }}
+                                    </time>
+                                </div>
+                                <div class="notification-item-action">
+                                    {% if not notification.read_at %}
+                                        <form method="post"
+                                              action="{% url 'notifications:mark_read' notification.pk %}">
+                                            {% csrf_token %}
+                                            <button class="btn btn-outline-primary"
+                                                    type="submit">
+                                                Mark as read and open
+                                            </button>
+                                        </form>
+                                    {% else %}
+                                        <a class="btn btn-outline-primary"
+                                           href="{{ notification.safe_link }}">
+                                            Open notification
+                                        </a>
+                                    {% endif %}
+                                </div>
+                            </article>
                         </li>
-                    {% endif %}
-                    <li class="page-item active" aria-current="page">
-                        <span class="page-link">
-                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
-                        </span>
-                    </li>
-                    {% if page_obj.has_next %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ page_obj.next_page_number }}">
-                                Next
-                            </a>
-                        </li>
-                    {% endif %}
+                    {% endfor %}
                 </ul>
-            </nav>
-        {% endif %}
-    {% else %}
-        <div class="surface-empty" role="status">
-            <h2 class="h5">You’re up to date</h2>
-            <p class="mb-0">New notifications will appear here.</p>
-        </div>
-    {% endif %}
+
+                {% if page_obj.has_other_pages %}
+                    <nav class="mt-4" aria-label="Notification pages">
+                        <ul class="pagination">
+                            {% if page_obj.has_previous %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ page_obj.previous_page_number }}">
+                                        Previous
+                                    </a>
+                                </li>
+                            {% endif %}
+                            <li class="page-item active" aria-current="page">
+                                <span class="page-link">
+                                    Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                                </span>
+                            </li>
+                            {% if page_obj.has_next %}
+                                <li class="page-item">
+                                    <a class="page-link"
+                                       href="?page={{ page_obj.next_page_number }}">
+                                        Next
+                                    </a>
+                                </li>
+                            {% endif %}
+                        </ul>
+                    </nav>
+                {% endif %}
+            {% else %}
+                <div class="surface-empty notification-empty" role="status">
+                    <h3 class="h5">You're all caught up</h3>
+                    <p class="mb-0">New notifications will appear here.</p>
+                </div>
+            {% endif %}
+        </section>
+    </div>
 {% endblock %}

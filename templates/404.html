@@ -3,6 +3,10 @@
 {% block title %}Page not found | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Page not found</h1>
-    <p>The page you requested could not be found.</p>
+    <section class="surface-empty col-12 col-lg-8" aria-labelledby="error-heading">
+        <h1 id="error-heading">Page not found</h1>
+        <p>The page you requested could not be found. Check the address or start again from the home page.</p>
+        <a class="btn btn-primary" href="{% url 'home' %}">Return home</a>
+        <a class="btn btn-outline-primary" href="{% url 'tutors:search' %}">Find a tutor</a>
+    </section>
 {% endblock %}

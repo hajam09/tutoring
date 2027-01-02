@@ -128,6 +128,9 @@ class ContactEnquiryTests(CommunityFixtureMixin, TestCase):
         url = reverse("community:contact")
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="contact-page"')
+        self.assertContains(response, "Send an enquiry")
+        self.assertContains(response, "Before you send")
         self.assertContains(response, "not for emergencies or safeguarding reports")
         self.assertContains(response, "call 999")
         self.assertContains(response, 'name="website"')
@@ -300,6 +303,26 @@ class TutorQuestionTests(CommunityFixtureMixin, TestCase):
 
     def page_url(self):
         return reverse("community:tutor_questions", args=(self.tutor.public_id,))
+
+    def test_question_page_uses_community_layout_and_role_specific_actions(self):
+        response = self.client.get(self.page_url())
+        self.assertContains(response, "Tutor community")
+        self.assertContains(response, "Back to tutor profile")
+        self.assertContains(response, "Log in to ask a question")
+
+        asker = self.create_adult_student()
+        question = self.create_question(asker)
+        answer_tutor_question(
+            question_id=question.pk,
+            tutor_user=self.tutor_user,
+            answer="We practise with clear examples.",
+        )
+        self.client.force_login(asker)
+        response = self.client.get(self.page_url())
+        self.assertContains(response, "Ask a question")
+        self.assertContains(response, 'name="action" value="ask"')
+        self.assertContains(response, 'class="surface-panel tutor-question-card"')
+        self.assertContains(response, "We practise with clear examples.")
 
     def test_question_submission_requires_interaction_and_excludes_unlinked_minor(self):
         self.reporter.email_verified_at = timezone.now()
@@ -1370,6 +1393,9 @@ class ReportSubmissionTests(CommunityFixtureMixin, TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Report submitted")
+        self.assertContains(response, 'class="surface-panel report-submitted-panel"')
+        self.assertContains(response, "The moderation team will review")
+        self.assertContains(response, "Return to the home page")
         report = Report.objects.get()
         self.assertEqual(report.reporter, self.reporter)
         self.assertEqual(report.target, self.tutor)
@@ -1505,6 +1531,11 @@ class ReportSubmissionTests(CommunityFixtureMixin, TestCase):
             [safeguarding.pk, regular.pk],
         )
         self.assertContains(response, safeguarding.details)
+        self.assertContains(response, "Report queue")
+        self.assertContains(response, 'class="card staff-report"')
+        self.assertContains(response, "Safeguarding priority")
+        self.assertContains(response, "Reported item")
+        self.assertContains(response, "Update status and notes")
         self.assertNotContains(response, self.reporter.email)
 
 

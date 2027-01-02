@@ -3,6 +3,9 @@
 {% block title %}Access denied | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Access denied</h1>
-    <p>You do not have permission to view this page.</p>
+    <section class="surface-empty col-12 col-lg-8" aria-labelledby="error-heading">
+        <h1 id="error-heading">Access denied</h1>
+        <p>You do not have permission to view this page.</p>
+        <a class="btn btn-outline-primary" href="{% url 'home' %}">Return home</a>
+    </section>
 {% endblock %}

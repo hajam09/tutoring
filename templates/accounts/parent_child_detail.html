@@ -5,45 +5,52 @@
 
 {% block content %}
     <h1>{{ child.get_full_name }}</h1>
-    {% if child.picture %}
-        <img class="rounded-circle mb-3"
-             src="{% url 'accounts:profile_picture' child.pk %}"
-             alt="{{ child.get_full_name }}"
-             width="128"
-             height="128">
-    {% else %}
-        <img class="rounded-circle mb-3"
-             src="{% static 'images/default-avatar.svg' %}"
-             alt="Default profile picture"
-             width="128"
-             height="128">
-    {% endif %}
-    <dl class="row">
-        <dt class="col-sm-3">Name</dt>
-        <dd class="col-sm-9">{{ child.get_full_name }}</dd>
-        <dt class="col-sm-3">Email</dt>
-        <dd class="col-sm-9">{{ child.email }}</dd>
-        <dt class="col-sm-3">Date of birth</dt>
-        <dd class="col-sm-9">
-            {% if child.student_profile.date_of_birth %}
-                {{ child.student_profile.date_of_birth|date:"j F Y" }}
+    <div class="row g-3">
+    <section class="surface-panel col-12 col-lg-8 mb-4" aria-labelledby="child-details-heading">
+        <div class="d-flex align-items-center gap-3 mb-3">
+            {% if child.picture %}
+                <img class="profile-avatar rounded-circle"
+                     src="{% url 'accounts:profile_picture' child.pk %}"
+                     alt="{{ child.get_full_name }}"
+                     width="72"
+                     height="72">
             {% else %}
-                Not provided
+                <img class="profile-avatar rounded-circle"
+                     src="{% static 'images/default-avatar.svg' %}"
+                     alt="Default profile picture"
+                     width="72"
+                     height="72">
             {% endif %}
-        </dd>
-        <dt class="col-sm-3">Age</dt>
-        <dd class="col-sm-9">
-            {% if child.student_profile.age != None %}
-                {{ child.student_profile.age }}
-            {% else %}
-                Unknown
-            {% endif %}
-        </dd>
-        <dt class="col-sm-3">Link date</dt>
-        <dd class="col-sm-9">{{ child.parent_linked_at|date:"j F Y" }}</dd>
-    </dl>
+            <h2 id="child-details-heading" class="h5 mb-0">Account details</h2>
+        </div>
+        <dl class="account-details-list mb-0">
+            <div><dt>Name</dt><dd>{{ child.get_full_name }}</dd></div>
+            <div><dt>Email</dt><dd class="text-break">{{ child.email }}</dd></div>
+            <div>
+                <dt>Date of birth</dt>
+                <dd>
+                    {% if child.student_profile.date_of_birth %}
+                        {{ child.student_profile.date_of_birth|date:"j F Y" }}
+                    {% else %}
+                        Not provided
+                    {% endif %}
+                </dd>
+            </div>
+            <div>
+                <dt>Age</dt>
+                <dd>
+                    {% if child.student_profile.age != None %}
+                        {{ child.student_profile.age }}
+                    {% else %}
+                        Unknown
+                    {% endif %}
+                </dd>
+            </div>
+            <div><dt>Link date</dt><dd>{{ child.parent_linked_at|date:"j F Y" }}</dd></div>
+        </dl>
+    </section>
 
-    <section class="mt-4" aria-labelledby="schedule-heading">
+    <section class="surface-panel mt-2 col-12 col-md-6" aria-labelledby="schedule-heading">
         <h2 id="schedule-heading">Schedule</h2>
         <p>See upcoming lessons scheduled for {{ child.first_name }}.</p>
         <a class="btn btn-outline-primary"
@@ -51,7 +58,7 @@
             View upcoming schedule
         </a>
     </section>
-    <section class="mt-4" aria-labelledby="lessons-heading">
+    <section class="surface-panel mt-2 col-12 col-md-6" aria-labelledby="lessons-heading">
         <h2 id="lessons-heading">Lessons</h2>
         <p>Review previous lessons for {{ child.first_name }}.</p>
         <a class="btn btn-outline-primary"
@@ -59,7 +66,7 @@
             View past lessons
         </a>
     </section>
-    <section class="mt-4" aria-labelledby="payments-heading">
+    <section class="surface-panel mt-2 col-12 col-md-6" aria-labelledby="payments-heading">
         <h2 id="payments-heading">Payments</h2>
         <p>Review lesson payment status for {{ child.first_name }}.</p>
         <a class="btn btn-outline-primary"
@@ -67,7 +74,7 @@
             View payments
         </a>
     </section>
-    <section class="mt-4" aria-labelledby="child-data-heading">
+    <section class="surface-panel mt-2 col-12 col-md-6" aria-labelledby="child-data-heading">
         <h2 id="child-data-heading">Child's personal data</h2>
         {% if child_legal_acceptance_needed %}
             <p>
@@ -96,4 +103,5 @@
             </p>
         {% endif %}
     </section>
+    </div>
 {% endblock %}

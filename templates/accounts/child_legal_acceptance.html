@@ -7,15 +7,15 @@
     <p>
         Please read and accept the current notices on behalf of this child.
     </p>
-    <ul>
-        <li><a href="{% url 'accounts:terms' %}">Terms version {{ terms_version }}</a></li>
-        <li>
+    <ul class="list-group col-12 col-lg-7 mb-4">
+        <li class="list-group-item"><a href="{% url 'accounts:terms' %}">Terms version {{ terms_version }}</a></li>
+        <li class="list-group-item">
             <a href="{% url 'accounts:privacy' %}">
                 Privacy notice version {{ privacy_version }}
             </a>
         </li>
     </ul>
-    <form method="post">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-primary" type="submit">Accept for child</button>

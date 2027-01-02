@@ -5,7 +5,7 @@
 {% block content %}
     <h1>Edit weekly availability</h1>
     <p>{{ availability_help_text }}</p>
-    <form method="post">
+    <form method="post" class="surface-panel">
         {% csrf_token %}
         {{ form.non_field_errors }}
         {% with editable=True %}

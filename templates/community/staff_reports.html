@@ -3,71 +3,127 @@
 {% block title %}Staff reports | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Private report queue</h1>
-    <p>Safeguarding reports are listed first. This page is restricted to permitted staff.</p>
+    <header class="page-heading mb-4">
+        <p class="eyebrow mb-2">Staff workspace · Restricted</p>
+        <h1>Report queue</h1>
+        <p class="mb-0">Review private reports submitted by the community. Safeguarding reports appear first.</p>
+    </header>
+
     {% if reports %}
-        <div class="vstack gap-3">
-            {% for report in reports %}
-                <article class="card">
-                    <div class="card-body">
-                        <h2 class="h5">
-                            {{ report.get_category_display }} ·
-                            {{ report.get_status_display }}
-                        </h2>
-                        <p class="small text-body-secondary">
-                            Report #{{ report.pk }} ·
-                            {{ report.created_at|date:"j F Y H:i" }} ·
-                            {% if report.reporter %}
-                                Reported by {{ report.reporter.public_name }}
-                            {% else %}
-                                Reporter anonymised
+        <section aria-labelledby="report-list-heading">
+            <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-baseline gap-1 mb-3">
+                <h2 id="report-list-heading" class="h4 mb-0">Submitted reports</h2>
+                <p class="small text-body-secondary mb-0">
+                    {{ reports|length }} report{{ reports|length|pluralize }}
+                </p>
+            </div>
+
+            <div class="vstack gap-3">
+                {% for report in reports %}
+                    <article class="card staff-report">
+                        <div class="card-body">
+                            <header class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-2 mb-3">
+                                <div>
+                                    <h3 class="h5 mb-2">
+                                        Report #{{ report.pk }}
+                                        <span class="visually-hidden">— {{ report.get_category_display }}</span>
+                                    </h3>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        {% if report.category == "SAFEGUARDING" %}
+                                            <span class="badge text-bg-danger">Safeguarding priority</span>
+                                        {% else %}
+                                            <span class="badge text-bg-light border text-body">{{ report.get_category_display }}</span>
+                                        {% endif %}
+                                        {% if report.status == "OPEN" %}
+                                            <span class="badge text-bg-primary">{{ report.get_status_display }}</span>
+                                        {% elif report.status == "REVIEWING" %}
+                                            <span class="badge text-bg-warning">{{ report.get_status_display }}</span>
+                                        {% elif report.status == "RESOLVED" %}
+                                            <span class="badge text-bg-success">{{ report.get_status_display }}</span>
+                                        {% else %}
+                                            <span class="badge text-bg-secondary">{{ report.get_status_display }}</span>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                <p class="small text-body-secondary mb-0">
+                                    Submitted {{ report.created_at|date:"j F Y, H:i" }}
+                                </p>
+                            </header>
+
+                            <dl class="staff-report-meta mb-3">
+                                <div>
+                                    <dt>Reported by</dt>
+                                    <dd>
+                                        {% if report.reporter %}
+                                            {{ report.reporter.public_name }}
+                                        {% else %}
+                                            Reporter anonymised
+                                        {% endif %}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt>Reported item</dt>
+                                    <dd>{{ report.target_content_type.name }} #{{ report.target_object_id }}</dd>
+                                </div>
+                            </dl>
+
+                            <section aria-labelledby="report-details-{{ report.pk }}">
+                                <h4 id="report-details-{{ report.pk }}" class="h6">Report details</h4>
+                                <div class="staff-report-details">{{ report.details|linebreaksbr }}</div>
+                            </section>
+
+                            {% if report.notes %}
+                                <section class="mt-3" aria-labelledby="report-notes-{{ report.pk }}">
+                                    <h4 id="report-notes-{{ report.pk }}" class="h6">Staff notes</h4>
+                                    <div class="staff-report-notes">{{ report.notes|linebreaksbr }}</div>
+                                </section>
                             {% endif %}
-                        </p>
-                        <p><strong>Target:</strong> {{ report.target_content_type.name }} #{{ report.target_object_id }}</p>
-                        <div>{{ report.details|linebreaksbr }}</div>
-                        {% if report.notes %}
-                            <h3 class="h6 mt-3">Staff notes</h3>
-                            <div>{{ report.notes|linebreaksbr }}</div>
-                        {% endif %}
-                        {% if report.handled_by %}
-                            <p class="small mt-2">
-                                Handled by {{ report.handled_by.get_full_name|default:report.handled_by.email }}.
-                            </p>
-                        {% endif %}
-                        <div class="d-flex flex-wrap gap-2 mt-3">
-                            {% if report.target_content_type.model == "tutorprofile" %}
-                                <a class="btn btn-outline-danger btn-sm"
-                                   href="{% url 'community:hide_profile' report.target_object_id %}">
-                                    Hide tutor profile
-                                </a>
-                            {% elif report.target_content_type.model == "user" %}
-                                {% if report.target.is_suspended %}
-                                    <a class="btn btn-outline-primary btn-sm"
-                                       href="{% url 'community:moderate_account' report.target_object_id 'restore' %}">
-                                        Restore account
+
+                            {% if report.handled_by %}
+                                <p class="small text-body-secondary mt-3 mb-0">
+                                    Last handled by {{ report.handled_by.get_full_name|default:report.handled_by.email }}.
+                                </p>
+                            {% endif %}
+
+                            <div class="staff-report-actions d-flex flex-wrap gap-2 mt-3 pt-3">
+                                {% if report.target_content_type.model == "tutorprofile" %}
+                                    <a class="btn btn-outline-danger"
+                                       href="{% url 'community:hide_profile' report.target_object_id %}">
+                                        Hide tutor profile
                                     </a>
-                                {% else %}
-                                    <a class="btn btn-outline-danger btn-sm"
-                                       href="{% url 'community:moderate_account' report.target_object_id 'suspend' %}">
-                                        Suspend account
+                                {% elif report.target_content_type.model == "user" %}
+                                    {% if report.target.is_suspended %}
+                                        <a class="btn btn-outline-primary"
+                                           href="{% url 'community:moderate_account' report.target_object_id 'restore' %}">
+                                            Restore account
+                                        </a>
+                                    {% else %}
+                                        <a class="btn btn-outline-danger"
+                                           href="{% url 'community:moderate_account' report.target_object_id 'suspend' %}">
+                                            Suspend account
+                                        </a>
+                                    {% endif %}
+                                {% elif report.target_content_type.model == "message" %}
+                                    <a class="btn btn-outline-primary"
+                                       href="{% url 'community:reported_conversation' report.pk %}">
+                                        Open reported conversation
+                                        <span class="visually-hidden">(staff access is logged)</span>
                                     </a>
                                 {% endif %}
-                            {% elif report.target_content_type.model == "message" %}
-                                <a class="btn btn-outline-primary btn-sm"
-                                   href="{% url 'community:reported_conversation' report.pk %}">
-                                    Open reported conversation (access logged)
+                                <a class="btn btn-outline-secondary"
+                                   href="{% url 'admin:community_report_change' report.pk %}">
+                                    Update status and notes
                                 </a>
-                            {% endif %}
-                            <a class="btn btn-outline-secondary btn-sm"
-                               href="{% url 'admin:community_report_change' report.pk %}">
-                                Update report status and notes
-                            </a>
+                            </div>
                         </div>
-                    </div>
-                </article>
-            {% endfor %}
-        </div>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
     {% else %}
-        <p>No reports have been submitted.</p>
+        <section class="surface-empty" role="status" aria-labelledby="report-empty-heading">
+            <h2 id="report-empty-heading" class="h5">No reports to review</h2>
+            <p class="mb-0">New reports submitted by the community will appear here.</p>
+        </section>
     {% endif %}
 {% endblock %}

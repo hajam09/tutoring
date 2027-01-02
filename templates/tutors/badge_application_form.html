@@ -6,7 +6,7 @@
     <h1>Apply for {{ badge_type.name }}</h1>
     <p>{{ badge_type.description }}</p>
     <p><strong>Evidence guidance:</strong> {{ badge_type.evidence_guidance }}</p>
-    <form method="post" enctype="multipart/form-data" class="vstack gap-3">
+    <form method="post" enctype="multipart/form-data" class="form-panel col-12 col-lg-8 vstack gap-3">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <div class="d-flex gap-2">

@@ -5,7 +5,7 @@
 {% block content %}
     <h1>{{ action_label }}</h1>
     <p>Account or profile: {{ target_label }}</p>
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-7 vstack gap-3">
         {% csrf_token %}
         {% for error in form.non_field_errors %}
             <div class="alert alert-danger">{{ error }}</div>

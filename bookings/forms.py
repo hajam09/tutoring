@@ -45,11 +45,29 @@ class UKLocalDateTimeField(forms.DateTimeField):
 
 
 class LessonRequestForm(forms.Form):
-    subject = forms.ModelChoiceField(queryset=Subject.objects.none())
-    level = forms.ChoiceField(choices=())
-    start_at = UKLocalDateTimeField()
+    subject = forms.ModelChoiceField(
+        queryset=Subject.objects.none(),
+        label="Subject",
+        help_text="Choose a subject this tutor offers.",
+    )
+    level = forms.ChoiceField(
+        choices=(),
+        label="Teaching level",
+        help_text=(
+            "Choose the level you want to study. It must be offered for "
+            "the selected subject."
+        ),
+    )
+    start_at = UKLocalDateTimeField(
+        label="Preferred date and time",
+        help_text=(
+            "Enter the time in UK local time. Your lesson is not confirmed "
+            "until the tutor accepts your request."
+        ),
+    )
     duration_minutes = forms.TypedChoiceField(
         coerce=int,
+        label="Lesson duration",
         choices=(
             (30, "30 minutes"),
             (60, "1 hour"),
@@ -87,7 +105,18 @@ class LessonRequestForm(forms.Form):
                 queryset=User.objects.filter(pk__in=children).select_related(
                     "student_profile",
                 ),
-                label="Student",
+                label="Student attending the lesson",
+                    help_text=(
+                        "Only children with a current approved parent link "
+                        "are available to select."
+                    ),
+            )
+            self.order_fields(
+                    ("student", "subject", "level", "start_at", "duration_minutes"),
+            )
+        else:
+            self.order_fields(
+                    ("subject", "level", "start_at", "duration_minutes"),
             )
         for name, field in self.fields.items():
             field.widget.attrs["class"] = "form-select" if name in {
@@ -130,6 +159,10 @@ class LessonDecisionForm(forms.Form):
         validators=[validate_public_tutor_text],
         widget=forms.Textarea(attrs={"rows": 3}),
         label="Reason for declining (optional)",
+        help_text=(
+            "Keep your reason brief and avoid contact details. It will be shared "
+            "with the student."
+        ),
     )
 
 
@@ -144,6 +177,10 @@ class LessonOutcomeForm(forms.Form):
             (Lesson.Status.NO_SHOW, "No show"),
         ),
         label="Outcome",
+        help_text=(
+            "Choose Completed if the lesson took place, or No show if the "
+            "student did not attend."
+        ),
     )
     progress_notes = forms.CharField(
         required=False,
@@ -152,6 +189,10 @@ class LessonOutcomeForm(forms.Form):
         validators=[validate_public_tutor_text],
         widget=forms.Textarea(attrs={"rows": 5}),
         label="Progress notes",
+        help_text=(
+            "These notes are visible to the student and any parent currently "
+            "linked to their account. Do not include contact details."
+        ),
     )
     homework = forms.CharField(
         required=False,
@@ -160,7 +201,11 @@ class LessonOutcomeForm(forms.Form):
         validators=[validate_public_tutor_text],
         widget=forms.Textarea(attrs={"rows": 5}),
         label="Homework",
-        help_text="Describe homework in words. Do not include contact details or links.",
+        help_text=(
+            "Describe homework in words. These notes are visible to the student "
+            "and any parent currently linked to their account. Do not include "
+            "contact details or links."
+        ),
     )
 
     def __init__(self, *args, **kwargs):
@@ -187,11 +232,18 @@ class LessonCancellationForm(ActionConfirmationForm):
         validators=[validate_public_tutor_text],
         widget=forms.Textarea(attrs={"rows": 3}),
         label="Reason for cancellation",
+        help_text=(
+            "This reason will be shared with the other lesson participant. "
+            "Avoid including sensitive personal information."
+        ),
     )
 
 
 class RescheduleRequestForm(ActionConfirmationForm):
-    new_start_at = UKLocalDateTimeField(label="Proposed UK date and time")
+    new_start_at = UKLocalDateTimeField(
+        label="Proposed UK date and time",
+        help_text="Enter the proposed date and time in UK local time.",
+    )
     reason = forms.CharField(
         required=True,
         max_length=500,
@@ -199,6 +251,10 @@ class RescheduleRequestForm(ActionConfirmationForm):
         validators=[validate_public_tutor_text],
         widget=forms.Textarea(attrs={"rows": 3}),
         label="Reason for rescheduling",
+        help_text=(
+            "This reason will be shared with the other lesson participant. "
+            "Avoid contact details or sensitive personal information."
+        ),
     )
 
     def __init__(self, *args, **kwargs):

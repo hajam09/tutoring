@@ -1,70 +1,179 @@
 {% extends "base.html" %}
 {% load form_ui %}
 
-{% block title %}Confirm lesson action | Tutoring{% endblock %}
+{% block title %}
+    {% if action == "cancel" %}
+        Cancel lesson | Tutoring
+    {% else %}
+        Confirm lesson action | Tutoring
+    {% endif %}
+{% endblock %}
 
 {% block content %}
-    <h1>
+    <div class="lesson-action-page">
+        <nav aria-label="Breadcrumb" class="mb-3">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
+                </li>
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                        {{ lesson.subject.name }} lesson
+                    </a>
+                </li>
+                <li class="breadcrumb-item active" aria-current="page">
+                    {% if action == "cancel" %}
+                        Cancel lesson
+                    {% elif action == "reschedule_accept" %}
+                        Accept new time
+                    {% elif action == "reschedule_decline" %}
+                        Decline proposed time
+                    {% else %}
+                        Withdraw request
+                    {% endif %}
+                </li>
+            </ol>
+        </nav>
+
+        <header class="mb-4">
+            <p class="eyebrow mb-2">Lesson action</p>
+            <h1 class="h2 mb-2">
+                {% if action == "cancel" %}
+                    Cancel this lesson
+                {% elif action == "reschedule_accept" %}
+                    Accept the new lesson time
+                {% elif action == "reschedule_decline" %}
+                    Decline the proposed time
+                {% else %}
+                    Withdraw the reschedule request
+                {% endif %}
+            </h1>
+            <p class="text-body-secondary mb-0">
+                {% if action == "cancel" %}
+                    Review the lesson details and provide a reason before confirming cancellation.
+                {% elif action == "reschedule_accept" %}
+                    Review the lesson and proposed time before confirming the change.
+                {% elif action == "reschedule_decline" %}
+                    Review the proposed time before confirming your decision.
+                {% else %}
+                    Review the lesson before withdrawing your reschedule request.
+                {% endif %}
+            </p>
+        </header>
+
+        <section class="surface-panel lesson-action-summary mb-3"
+                 aria-labelledby="lesson-action-summary-heading">
+            <h2 class="h5 mb-3" id="lesson-action-summary-heading">Lesson summary</h2>
+            <dl class="lesson-action-details mb-0">
+                <div>
+                    <dt>Subject</dt>
+                    <dd>{{ lesson.subject.name }}{% if lesson.level %} · {{ lesson.get_level_display }}{% endif %}</dd>
+                </div>
+                <div>
+                    <dt>Scheduled for</dt>
+                    <dd>
+                        <time datetime="{{ lesson.start_at|date:'c' }}">
+                            {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
+                        </time>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Duration</dt>
+                    <dd>{{ lesson.duration_minutes }} minutes</dd>
+                </div>
+                <div>
+                    <dt>Lesson fee</dt>
+                    <dd>£{{ lesson.amount|floatformat:2 }}</dd>
+                </div>
+                <div>
+                    <dt>Status</dt>
+                    <dd><span class="badge text-bg-light border text-body-secondary">{{ lesson.get_status_display }}</span></dd>
+                </div>
+            </dl>
+            {% if reschedule_request %}
+                <div class="lesson-action-proposal mt-3 pt-3 border-top">
+                    <h3 class="h6 mb-2">Proposed new time</h3>
+                    <p class="mb-2">
+                        <time datetime="{{ reschedule_request.new_start_at|date:'c' }}">
+                            {{ reschedule_request.new_start_at|date:"l j F Y, H:i" }} UK time
+                        </time>
+                    </p>
+                    <p class="text-body-secondary mb-0"><strong>Reason:</strong> {{ reschedule_request.reason }}</p>
+                </div>
+            {% endif %}
+        </section>
+
         {% if action == "cancel" %}
-            Cancel lesson
-        {% elif action == "reschedule_accept" %}
-            Accept new lesson time
-        {% elif action == "reschedule_decline" %}
-            Decline new lesson time
-        {% else %}
-            Withdraw reschedule request
-        {% endif %}
-    </h1>
-    <p>
-        {{ lesson.subject.name }} on
-        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
-    </p>
-    {% if reschedule_request %}
-        <p>
-            Proposed time:
-            {{ reschedule_request.new_start_at|date:"l j F Y, H:i" }} UK time.
-        </p>
-        <p>Reason: {{ reschedule_request.reason }}</p>
-    {% endif %}
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        {% if action == "cancel" %}
-            <div>
-                <label class="form-label" for="{{ form.reason.id_for_label }}">
-                    {{ form.reason.label }}
-                </label>
-                {% render_field form.reason %}
-                {% for error in form.reason.errors %}
-                    <div class="invalid-feedback d-block" id="{{ form.reason.auto_id }}_errors" role="alert">{{ error }}</div>
-                {% endfor %}
+            <div class="alert alert-warning lesson-action-notice"
+                 role="note"
+                 aria-labelledby="lesson-cancellation-notice-heading">
+                <h2 class="h6 mb-2" id="lesson-cancellation-notice-heading">Before you cancel</h2>
+                <ul class="mb-0 ps-3">
+                    <li>The lesson will be marked as cancelled and the other participant will be notified.</li>
+                    <li>Any pending reschedule requests for this lesson will be closed.</li>
+                    <li>A cancellation close to the lesson start may be recorded as late.</li>
+                </ul>
             </div>
         {% endif %}
-        <div>
-            {% render_field form.confirm %}
-            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
-                {% if action == "cancel" %}
-                    I confirm I want to cancel this lesson.
-                {% elif action == "reschedule_accept" %}
-                    I confirm the proposed lesson time.
-                {% elif action == "reschedule_decline" %}
-                    I confirm I want to decline the proposed time.
-                {% else %}
-                    I confirm I want to withdraw this proposal.
-                {% endif %}
-            </label>
-            {% for error in form.confirm.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>
+
+        <form method="post" class="form-panel lesson-action-form">
+            {% csrf_token %}
+            {% if action == "cancel" %}
+                <div>
+                    <label class="form-label fw-semibold" for="{{ form.reason.id_for_label }}">
+                        {{ form.reason.label }} <span class="text-danger" aria-hidden="true">*</span>
+                        <span class="visually-hidden">Required</span>
+                    </label>
+                    {% render_field form.reason %}
+                    {% if form.reason.help_text %}
+                        <div class="form-text" id="{{ form.reason.auto_id }}_help">{{ form.reason.help_text }}</div>
+                    {% endif %}
+                    {% for error in form.reason.errors %}
+                        <div class="invalid-feedback d-block" id="{{ form.reason.auto_id }}_errors" role="alert">{{ error }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="form-check">
+                {% render_field form.confirm %}
+                <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                    {% if action == "cancel" %}
+                        I confirm I want to cancel this lesson.
+                    {% elif action == "reschedule_accept" %}
+                        I confirm the proposed lesson time.
+                    {% elif action == "reschedule_decline" %}
+                        I confirm I want to decline the proposed time.
+                    {% else %}
+                        I confirm I want to withdraw this proposal.
+                    {% endif %}
+                </label>
+                {% for error in form.confirm.errors %}
+                    <div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            {% for error in form.non_field_errors %}
+                <div class="alert alert-danger mb-0" role="alert">{{ error }}</div>
             {% endfor %}
-        </div>
-        {% for error in form.non_field_errors %}
-            <div class="alert alert-danger" role="alert">{{ error }}</div>
-        {% endfor %}
-        <div class="d-flex gap-2">
-            <button class="btn btn-danger" type="submit">Confirm</button>
-            <a class="btn btn-outline-secondary"
-               href="{% url 'bookings:lesson_detail' lesson.pk %}">
-                Go back
-            </a>
-        </div>
-    </form>
+
+            <div class="d-grid d-sm-flex gap-2 lesson-action-buttons">
+                <button class="btn {% if action == 'cancel' %}btn-danger{% elif action == 'reschedule_decline' %}btn-outline-danger{% else %}btn-primary{% endif %}"
+                        type="submit">
+                    {% if action == "cancel" %}
+                        Confirm cancellation
+                    {% elif action == "reschedule_accept" %}
+                        Accept new time
+                    {% elif action == "reschedule_decline" %}
+                        Decline proposed time
+                    {% else %}
+                        Withdraw request
+                    {% endif %}
+                </button>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                    {% if action == "cancel" %}Keep lesson{% else %}Return to lesson{% endif %}
+                </a>
+            </div>
+        </form>
+    </div>
 {% endblock %}

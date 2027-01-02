@@ -5,9 +5,14 @@ from django.utils import timezone
 from .models import (
     CommunityComment,
     ContactEnquiry,
+    Conversation,
+    Message,
     ModerationAuditEntry,
+    Reaction,
     Report,
     Review,
+    StaffConversationAccessAudit,
+    SubmissionRateLimit,
     TutorQuestion,
 )
 
@@ -284,3 +289,100 @@ class ModerationAuditEntryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class ReadOnlyAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        return tuple(
+            field.name
+            for field in (*self.model._meta.fields, *self.model._meta.many_to_many)
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class PrivateConversationAdmin(ReadOnlyAdmin):
+    def has_module_permission(self, request):
+        return False
+
+    def has_view_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Conversation)
+class ConversationAdmin(PrivateConversationAdmin):
+    list_display = ("tutor", "student", "updated_at")
+    search_fields = ("tutor__user__email", "student__email")
+
+
+@admin.register(Message)
+class MessageAdmin(PrivateConversationAdmin):
+    list_display = ("conversation", "sender", "created_at", "removed")
+    search_fields = (
+        "conversation__student__email",
+        "conversation__tutor__user__email",
+    )
+
+
+@admin.register(StaffConversationAccessAudit)
+class StaffConversationAccessAuditAdmin(ReadOnlyAdmin):
+    list_display = ("actor", "report", "conversation", "accessed_at")
+    list_filter = ("accessed_at",)
+    search_fields = ("actor__email", "report__details")
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.review_reports")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+
+@admin.register(SubmissionRateLimit)
+class SubmissionRateLimitAdmin(admin.ModelAdmin):
+    list_display = ("scope", "bucket_start", "count")
+    list_filter = ("scope", "bucket_start")
+    exclude = ("key_hash",)
+    readonly_fields = ("scope", "bucket_start", "count")
+
+    def has_module_permission(self, request):
+        return request.user.is_active and request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Reaction)
+class ReactionAdmin(ReadOnlyAdmin):
+    list_display = ("user", "target_content_type", "target_object_id", "reaction")
+    list_filter = ("reaction", "target_content_type")
+    search_fields = ("user__email",)
+
+    def has_module_permission(self, request):
+        return (
+            request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("community.moderate_accounts")
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)

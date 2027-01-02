@@ -14,7 +14,7 @@
         </div>
     {% endif %}
 
-    <form method="post" class="card card-body">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {{ form.non_field_errors }}
         {% if children %}

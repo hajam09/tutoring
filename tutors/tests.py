@@ -852,6 +852,56 @@ class TutorBadgeTests(TestCase):
             }.issubset(set(BadgeType.objects.values_list("code", flat=True)))
         )
 
+    def test_my_badges_explains_application_status_and_next_steps(self):
+        pending = TutorBadge.objects.create(
+            tutor=self.profile,
+            badge_type=self.badge_type,
+        )
+        approved_type = BadgeType.objects.create(
+            code="APPROVED_TEST",
+            name="Approved badge",
+            description="A reviewed credential.",
+            evidence_guidance="Provide a certificate.",
+        )
+        TutorBadge.objects.create(
+            tutor=self.profile,
+            badge_type=approved_type,
+            status=TutorBadge.Status.APPROVED,
+            reviewed_at=timezone.now(),
+        )
+        rejected_type = BadgeType.objects.create(
+            code="REJECTED_TEST",
+            name="Rejected badge",
+            description="A credential requiring review.",
+            evidence_guidance="Provide valid evidence.",
+        )
+        TutorBadge.objects.create(
+            tutor=self.profile,
+            badge_type=rejected_type,
+            status=TutorBadge.Status.REJECTED,
+            rejection_reason="The document was not readable.",
+        )
+        closed_type = BadgeType.objects.create(
+            code="CLOSED_TEST",
+            name="Closed badge",
+            description="Not currently accepting applications.",
+            evidence_guidance="No evidence guidance.",
+            active=False,
+        )
+
+        response = self.client.get(reverse("tutors:my_badges"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="card badge-application-card h-100"')
+        self.assertContains(response, "Your application is being reviewed.")
+        self.assertContains(response, "Withdraw application")
+        self.assertContains(
+            response,
+            reverse("tutors:badge_application_withdraw", args=(pending.pk,)),
+        )
+        self.assertContains(response, "Apply again")
+        self.assertContains(response, "The document was not readable.")
+        self.assertContains(response, "Applications for this badge are currently closed.")
+
     def test_apply_and_withdraw_pending_application_deletes_evidence(self):
         response = self.client.post(
             reverse(
@@ -1458,6 +1508,8 @@ class PublicTutorBadgeTests(TestCase):
         self.assertContains(response, "Request a lesson")
         self.assertContains(response, "From £18.00 per hour")
         self.assertContains(response, "Weekly availability")
+        self.assertContains(response, 'aria-label="Tutor details"')
+        self.assertContains(response, 'alt=""')
 
     def test_only_active_approved_unexpired_badges_are_valid(self):
         for status in TutorBadge.Status.values:
@@ -2308,12 +2360,16 @@ class FavouriteTests(TestCase):
         )
         self.assertContains(response, "Target")
         self.assertContains(response, "Remove from favourites")
+        self.assertContains(response, "Saved tutors")
+        self.assertContains(response, "Browse tutors")
+        self.assertContains(response, 'class="card tutor-result h-100"')
 
         self.client.force_login(self.other_user)
         response = self.client.get(reverse("tutors:my_favourites"))
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context["page_obj"].object_list)
         self.assertNotContains(response, "Target")
+        self.assertContains(response, "No saved tutors yet")
 
     def test_anonymous_user_sees_login_link_and_profile_favourite_state_is_annotated(self):
         response = self.client.get(reverse("tutors:search"))

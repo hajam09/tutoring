@@ -8,5 +8,8 @@
         The Terms or Privacy notice has changed. Ask your parent or guardian to
         review and accept the current notices for your account.
     </p>
-    <a href="{% url 'accounts:logout' %}">Log out</a>
+    <form method="post" action="{% url 'accounts:logout' %}" class="mt-3">
+        {% csrf_token %}
+        <button class="btn btn-outline-secondary" type="submit">Log out</button>
+    </form>
 {% endblock %}

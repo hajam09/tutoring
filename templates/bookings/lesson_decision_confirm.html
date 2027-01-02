@@ -4,43 +4,142 @@
 {% block title %}{% if decision == "accept" %}Accept{% else %}Decline{% endif %} lesson request | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>{% if decision == "accept" %}Accept{% else %}Decline{% endif %} lesson request</h1>
-    <p>
-        {{ lesson.student.first_name }} — {{ lesson.subject.name }},
-        {{ lesson.get_level_display }} on
-        {{ lesson.start_at|date:"j F Y, H:i" }} UK time.
-    </p>
-    <p>
-        Agreed price: £{{ lesson.price_per_hour|floatformat:2 }} per hour
-        (£{{ lesson.amount|floatformat:2 }} total).
-    </p>
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        <div>
-            {% render_field form.confirm %}
-            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
-                {{ form.confirm.label }}
-            </label>
-            {% for error in form.confirm.errors %}<div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>{% endfor %}
-        </div>
-        {% if decision == "decline" %}
-            <div>
-                <label class="form-label" for="{{ form.decline_reason.id_for_label }}">
-                    {{ form.decline_reason.label }}
-                </label>
-                {% render_field form.decline_reason %}
-                {% for error in form.decline_reason.errors %}<div class="invalid-feedback d-block" id="{{ form.decline_reason.auto_id }}_errors" role="alert">{{ error }}</div>{% endfor %}
+    <div class="lesson-action-page">
+        <nav aria-label="Breadcrumb" class="mb-3">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:lesson_requests' %}">Lesson requests</a>
+                </li>
+                <li class="breadcrumb-item active" aria-current="page">
+                    {% if decision == "accept" %}Accept request{% else %}Decline request{% endif %}
+                </li>
+            </ol>
+        </nav>
+
+        <header class="mb-4">
+            <p class="eyebrow mb-2">Lesson request</p>
+            <h1 class="h2 mb-2">
+                {% if decision == "accept" %}
+                    Accept this lesson request
+                {% else %}
+                    Decline this lesson request
+                {% endif %}
+            </h1>
+            <p class="text-body-secondary mb-0">
+                {% if decision == "accept" %}
+                    Review the lesson details and agreed fee before confirming.
+                {% else %}
+                    Review the lesson details before declining this request.
+                {% endif %}
+            </p>
+        </header>
+
+        <section class="surface-panel lesson-action-summary mb-3"
+                 aria-labelledby="lesson-decision-summary-heading">
+            <h2 class="h5 mb-3" id="lesson-decision-summary-heading">Request summary</h2>
+            <dl class="lesson-action-details mb-0">
+                <div>
+                    <dt>Student</dt>
+                    <dd>{{ lesson.student.public_name }}</dd>
+                </div>
+                <div>
+                    <dt>Subject and level</dt>
+                    <dd>{{ lesson.subject.name }} · {{ lesson.get_level_display }}</dd>
+                </div>
+                <div>
+                    <dt>Proposed date and time</dt>
+                    <dd>
+                        <time datetime="{{ lesson.start_at|date:'c' }}">
+                            {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
+                        </time>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Duration</dt>
+                    <dd>{{ lesson.duration_minutes }} minutes</dd>
+                </div>
+                {% if lesson.booked_by.role == "PARENT" %}
+                    <div>
+                        <dt>Booked by</dt>
+                        <dd>{{ lesson.booked_by.public_name }}</dd>
+                    </div>
+                {% endif %}
+                <div>
+                    <dt>Hourly rate</dt>
+                    <dd>£{{ lesson.price_per_hour|floatformat:2 }} per hour</dd>
+                </div>
+                <div>
+                    <dt>Total lesson fee</dt>
+                    <dd>£{{ lesson.amount|floatformat:2 }}</dd>
+                </div>
+            </dl>
+        </section>
+
+        {% if decision == "accept" %}
+            <div class="alert alert-info" role="note">
+                Accepting confirms the lesson at the proposed time and agreed price shown above.
+            </div>
+        {% else %}
+            <div class="alert alert-warning" role="note">
+                Declining closes this request. Any reason you provide will be shared with the student.
             </div>
         {% endif %}
-        {% for error in form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endfor %}
-        <div class="d-flex gap-2">
-            <button class="btn {% if decision == 'accept' %}btn-success{% else %}btn-danger{% endif %}"
-                    type="submit">
-                Confirm {% if decision == "accept" %}acceptance{% else %}decline{% endif %}
-            </button>
-            <a class="btn btn-outline-secondary" href="{% url 'bookings:lesson_requests' %}">
-                Cancel
-            </a>
-        </div>
-    </form>
+
+        <form method="post" class="form-panel lesson-action-form">
+            {% csrf_token %}
+            {% if decision == "decline" %}
+                <div>
+                    <label class="form-label fw-semibold" for="{{ form.decline_reason.id_for_label }}">
+                        {{ form.decline_reason.label }}
+                    </label>
+                    {% render_field form.decline_reason %}
+                    {% if form.decline_reason.help_text %}
+                        <div class="form-text" id="{{ form.decline_reason.auto_id }}_help">
+                            {{ form.decline_reason.help_text }}
+                        </div>
+                    {% endif %}
+                    {% for error in form.decline_reason.errors %}
+                        <div class="invalid-feedback d-block"
+                             id="{{ form.decline_reason.auto_id }}_errors"
+                             role="alert">{{ error }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="form-check">
+                {% render_field form.confirm %}
+                <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                    {% if decision == "accept" %}
+                        I confirm I want to accept this lesson request.
+                    {% else %}
+                        I confirm I want to decline this lesson request.
+                    {% endif %}
+                </label>
+                {% for error in form.confirm.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.confirm.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            {% for error in form.non_field_errors %}
+                <div class="alert alert-danger mb-0" role="alert">{{ error }}</div>
+            {% endfor %}
+
+            <div class="d-grid d-sm-flex gap-2 lesson-action-buttons">
+                <button class="btn {% if decision == 'accept' %}btn-primary{% else %}btn-danger{% endif %}"
+                        type="submit">
+                    {% if decision == "accept" %}
+                        Accept lesson request
+                    {% else %}
+                        Decline lesson request
+                    {% endif %}
+                </button>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'bookings:lesson_requests' %}">
+                    Return to requests
+                </a>
+            </div>
+        </form>
+    </div>
 {% endblock %}

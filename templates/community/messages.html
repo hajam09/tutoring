@@ -3,50 +3,119 @@
 {% block title %}Messages | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Messages</h1>
-    {% if conversations %}
-        <div class="list-group">
-            {% for conversation in conversations %}
-                <a class="list-group-item list-group-item-action"
-                   href="{% url 'community:conversation' conversation.pk %}">
-                    <h2 class="h5 mb-1">
-                        {% if user.role == "TUTOR" %}
-                            {{ conversation.student.public_name }}
-                        {% else %}
-                            {{ conversation.tutor.user.public_name }}
-                            {% if user.role == "PARENT" %}
-                                · {{ conversation.student.public_name }}
-                            {% endif %}
-                        {% endif %}
-                    </h2>
-                    {% for latest_message in conversation.latest_messages %}
-                        {% if latest_message.removed %}
-                            <p class="mb-1 text-body-secondary">Message removed.</p>
-                        {% else %}
-                            <p class="mb-1 text-body-secondary">
-                                {% if latest_message.sender_id == user.pk %}You{% elif latest_message.sender.role == "PARENT" %}Parent{% else %}{{ latest_message.sender.public_name|default:"Former user" }}{% endif %}:
-                                {{ latest_message.body|truncatechars:120 }}
-                            </p>
-                        {% endif %}
-                    {% empty %}
-                        <p class="mb-1 text-body-secondary">No messages yet.</p>
-                    {% endfor %}
-                    <small class="text-body-secondary">
-                        Updated {{ conversation.updated_at|date:"j M Y, H:i" }}
-                    </small>
+    <div class="conversation-inbox-page">
+        <header class="conversation-inbox-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Communication</p>
+                <h1 class="h2 mb-2">Messages</h1>
+                <p class="text-body-secondary mb-0">
+                    View your conversations and continue a discussion.
+                </p>
+            </div>
+            {% if user.role == "STUDENT" or user.role == "PARENT" %}
+                <a class="btn btn-primary flex-shrink-0"
+                   href="{% url 'tutors:search' %}">
+                    Find a tutor to message
                 </a>
-            {% endfor %}
-        </div>
-    {% else %}
-        <div class="surface-empty" role="status">
-        <h2 class="h5">No conversations yet</h2>
-        <p>When you start or receive a conversation, it will appear here.</p>
-        {% if user.role == "STUDENT" or user.role == "PARENT" %}
-            <a class="btn btn-outline-primary"
-               href="{% url 'tutors:search' %}">
-                Find a tutor to message
-            </a>
-        {% endif %}
-        </div>
-    {% endif %}
+            {% endif %}
+        </header>
+
+        <section aria-labelledby="conversation-list-heading">
+            <header class="conversation-inbox-list-header mb-3">
+                <div>
+                    <h2 class="h4 mb-1" id="conversation-list-heading">Your conversations</h2>
+                    <p class="text-body-secondary mb-0">
+                        {% if conversations %}
+                            {{ conversations|length }} conversation{{ conversations|length|pluralize }}
+                        {% else %}
+                            No conversations yet
+                        {% endif %}
+                    </p>
+                </div>
+            </header>
+
+            {% if conversations %}
+                <ul class="list-unstyled conversation-inbox-list">
+                    {% for conversation in conversations %}
+                        <li>
+                            <a class="conversation-list-item"
+                               href="{% url 'community:conversation' conversation.pk %}">
+                                <span class="conversation-list-main">
+                                    <span class="conversation-list-heading">
+                                        {% if user.role == "TUTOR" %}
+                                            {{ conversation.student.public_name }}
+                                        {% elif user.role == "PARENT" %}
+                                            Tutor: {{ conversation.tutor.user.public_name }}
+                                            <span class="text-body-secondary">·</span>
+                                            Student: {{ conversation.student.public_name }}
+                                        {% else %}
+                                            {{ conversation.tutor.user.public_name }}
+                                        {% endif %}
+                                    </span>
+                                    {% for latest_message in conversation.latest_messages %}
+                                        {% if latest_message.removed %}
+                                            <span class="conversation-list-preview text-body-secondary">
+                                                Message removed.
+                                            </span>
+                                        {% else %}
+                                            <span class="conversation-list-preview">
+                                                <span class="conversation-list-sender">
+                                                    {% if latest_message.sender_id == user.pk %}
+                                                        You
+                                                    {% elif latest_message.sender.role == "PARENT" %}
+                                                        Parent
+                                                    {% else %}
+                                                        {{ latest_message.sender.public_name|default:"Former user" }}
+                                                    {% endif %}:
+                                                </span>
+                                                {{ latest_message.body|truncatechars:120 }}
+                                            </span>
+                                        {% endif %}
+                                    {% empty %}
+                                        <span class="conversation-list-preview text-body-secondary">
+                                            No messages yet. Open the conversation to send the first message.
+                                        </span>
+                                    {% endfor %}
+                                    {% if conversation.student.student_profile.is_minor %}
+                                        <span class="conversation-list-safeguarding">
+                                            An approved parent may also view these messages.
+                                        </span>
+                                    {% endif %}
+                                </span>
+                                <span class="conversation-list-meta">
+                                    <span>
+                                        Last activity
+                                        <time datetime="{{ conversation.updated_at|date:'c' }}">
+                                            {{ conversation.updated_at|date:"j M Y, H:i" }}
+                                        </time>
+                                    </span>
+                                    <span class="conversation-list-open" aria-hidden="true">Open conversation</span>
+                                    <span class="visually-hidden">Open conversation with
+                                        {% if user.role == "TUTOR" %}
+                                            {{ conversation.student.public_name }}
+                                        {% elif user.role == "PARENT" %}
+                                            tutor {{ conversation.tutor.user.public_name }} and student {{ conversation.student.public_name }}
+                                        {% else %}
+                                            {{ conversation.tutor.user.public_name }}
+                                        {% endif %}
+                                    </span>
+                                </span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <div class="surface-empty conversation-inbox-empty" role="status">
+                    <h3 class="h5">No conversations yet</h3>
+                    <p class="mb-0">
+                        {% if user.role == "STUDENT" or user.role == "PARENT" %}
+                            Find a tutor to start a conversation. Your messages will appear here.
+                        {% else %}
+                            Your conversations will appear here when a message has been exchanged.
+                        {% endif %}
+                    </p>
+                </div>
+            {% endif %}
+        </section>
+    </div>
 {% endblock %}

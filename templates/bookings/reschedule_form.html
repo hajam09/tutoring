@@ -4,54 +4,132 @@
 {% block title %}Propose a new lesson time | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Propose a new lesson time</h1>
-    <p>
-        Current time:
-        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time.
-        The lesson remains at this time unless the other person accepts.
-    </p>
-    <p>
-        Rescheduling requires at least {{ notice_hours|floatformat:0 }} hours' notice.
-        The agreed duration and price will not change.
-    </p>
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        {% for error in form.non_field_errors %}
-            <div class="alert alert-danger" role="alert">{{ error }}</div>
-        {% endfor %}
-        <div>
-            <label class="form-label" for="{{ form.new_start_at.id_for_label }}">
-                {{ form.new_start_at.label }}
-            </label>
-            {% render_field form.new_start_at %}
-            {% for error in form.new_start_at.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.new_start_at.auto_id }}_errors" role="alert">{{ error }}</div>
+    <div class="lesson-action-page">
+        <nav aria-label="Breadcrumb" class="mb-3">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
+                </li>
+                <li class="breadcrumb-item">
+                    <a href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                        {{ lesson.subject.name }} lesson
+                    </a>
+                </li>
+                <li class="breadcrumb-item active" aria-current="page">Propose a new time</li>
+            </ol>
+        </nav>
+
+        <header class="mb-4">
+            <p class="eyebrow mb-2">Lesson action</p>
+            <h1 class="h2 mb-2">Propose a new lesson time</h1>
+            <p class="text-body-secondary mb-0">
+                The lesson stays at its current time unless the other participant accepts your proposal.
+            </p>
+        </header>
+
+        <section class="surface-panel lesson-action-summary mb-3"
+                 aria-labelledby="reschedule-summary-heading">
+            <h2 class="h5 mb-3" id="reschedule-summary-heading">Current lesson</h2>
+            <dl class="lesson-action-details mb-0">
+                <div>
+                    <dt>Subject and level</dt>
+                    <dd>{{ lesson.subject.name }} · {{ lesson.get_level_display }}</dd>
+                </div>
+                <div>
+                    <dt>Current date and time</dt>
+                    <dd>
+                        <time datetime="{{ lesson.start_at|date:'c' }}">
+                            {{ lesson.start_at|date:"l j F Y, H:i" }} UK time
+                        </time>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Duration</dt>
+                    <dd>{{ lesson.duration_minutes }} minutes</dd>
+                </div>
+                <div>
+                    <dt>Agreed hourly rate</dt>
+                    <dd>£{{ lesson.price_per_hour|floatformat:2 }} per hour</dd>
+                </div>
+                <div>
+                    <dt>Total lesson fee</dt>
+                    <dd>£{{ lesson.amount|floatformat:2 }}</dd>
+                </div>
+            </dl>
+        </section>
+
+        <div class="alert alert-info" role="note">
+            <h2 class="h6 mb-2">Before you send the proposal</h2>
+            <ul class="mb-0 ps-3">
+                <li>The current time remains scheduled until the other participant accepts.</li>
+                <li>Proposals must be made at least {{ notice_hours|floatformat:0 }} hours before the lesson.</li>
+                <li>The agreed duration and price will stay the same.</li>
+            </ul>
+        </div>
+
+        <form method="post" class="form-panel lesson-action-form">
+            {% csrf_token %}
+            {% for error in form.non_field_errors %}
+                <div class="alert alert-danger mb-0" role="alert">{{ error }}</div>
             {% endfor %}
-        </div>
-        <div>
-            <label class="form-label" for="{{ form.reason.id_for_label }}">
-                {{ form.reason.label }}
-            </label>
-            {% render_field form.reason %}
-            {% for error in form.reason.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.reason.auto_id }}_errors" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-        <div>
-            {% render_field form.confirm %}
-            <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
-                I confirm this reschedule proposal.
-            </label>
-            {% for error in form.confirm.errors %}
-                <div class="invalid-feedback d-block" id="{{ form.confirm.auto_id }}_errors" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-        <div class="d-flex gap-2">
-            <button class="btn btn-primary" type="submit">Send proposal</button>
-            <a class="btn btn-outline-secondary"
-               href="{% url 'bookings:lesson_detail' lesson.pk %}">
-                Go back
-            </a>
-        </div>
-    </form>
+
+            <div>
+                <label class="form-label fw-semibold" for="{{ form.new_start_at.id_for_label }}">
+                    {{ form.new_start_at.label }}
+                    <span class="text-danger" aria-hidden="true">*</span>
+                    <span class="visually-hidden">Required</span>
+                </label>
+                {% render_field form.new_start_at %}
+                {% if form.new_start_at.help_text %}
+                    <div class="form-text" id="{{ form.new_start_at.auto_id }}_help">
+                        {{ form.new_start_at.help_text }}
+                    </div>
+                {% endif %}
+                {% for error in form.new_start_at.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.new_start_at.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div>
+                <label class="form-label fw-semibold" for="{{ form.reason.id_for_label }}">
+                    {{ form.reason.label }}
+                    <span class="text-danger" aria-hidden="true">*</span>
+                    <span class="visually-hidden">Required</span>
+                </label>
+                {% render_field form.reason %}
+                {% if form.reason.help_text %}
+                    <div class="form-text" id="{{ form.reason.auto_id }}_help">
+                        {{ form.reason.help_text }}
+                    </div>
+                {% endif %}
+                {% for error in form.reason.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.reason.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div class="form-check">
+                {% render_field form.confirm %}
+                <label class="form-check-label" for="{{ form.confirm.id_for_label }}">
+                    I confirm I want to send this reschedule proposal.
+                </label>
+                {% for error in form.confirm.errors %}
+                    <div class="invalid-feedback d-block"
+                         id="{{ form.confirm.auto_id }}_errors"
+                         role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            <div class="d-grid d-sm-flex gap-2 lesson-action-buttons">
+                <button class="btn btn-primary" type="submit">Send reschedule proposal</button>
+                <a class="btn btn-outline-secondary"
+                   href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                    Return to lesson
+                </a>
+            </div>
+        </form>
+    </div>
 {% endblock %}

@@ -3,7 +3,17 @@
 {% block title %}Report submitted | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Report submitted</h1>
-    <p>Thank you. The appropriate staff will review your report.</p>
-    <a class="btn btn-outline-primary" href="{% url 'home' %}">Return home</a>
+    <div class="report-submitted-page">
+        <section class="surface-panel report-submitted-panel"
+                 aria-labelledby="report-submitted-heading"
+                 role="status">
+            <p class="eyebrow mb-2">Safety and moderation</p>
+            <h1 class="h2 mb-3" id="report-submitted-heading">Report submitted</h1>
+            <p class="mb-2">
+                Thank you for helping keep the community safe. The moderation team will review
+                the information you submitted.
+            </p>
+            <a class="btn btn-primary mt-2" href="{% url 'home' %}">Return to the home page</a>
+        </section>
+    </div>
 {% endblock %}

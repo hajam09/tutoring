@@ -10,7 +10,7 @@
         uploads removed and personal fields anonymised. Some records may be kept
         for payment, safeguarding and audit purposes.
     </p>
-    <form method="post" class="col-lg-7">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-danger" type="submit">Submit deletion request</button>

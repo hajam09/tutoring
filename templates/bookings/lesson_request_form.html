@@ -3,13 +3,76 @@
 {% block title %}Request a lesson | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Request a lesson with {{ tutor.user.first_name }}</h1>
-    <p>Choose a subject, level, start time and duration. The tutor will review your request; the lesson is not confirmed until they accept.</p>
-    <form method="post" class="form-panel col-12 col-lg-7">
-        {% csrf_token %}
-        {% include "shared/form_fields.html" with form=form %}
-        <button class="btn btn-primary align-self-start" type="submit">
-            Send lesson request
-        </button>
-    </form>
+    <div class="lesson-request-page">
+        <header class="lesson-request-page-header mb-4">
+            <div>
+                <p class="eyebrow mb-2">Bookings</p>
+                <h1 class="h2 mb-2">Request a lesson</h1>
+                <p class="text-body-secondary mb-0">
+                    Send a lesson request to {{ tutor.user.public_name }}. The lesson is not confirmed
+                    until the tutor accepts.
+                </p>
+            </div>
+            <a class="btn btn-outline-secondary flex-shrink-0"
+               href="{% url 'tutors:public_profile' tutor.public_id %}">
+                Back to tutor profile
+            </a>
+        </header>
+
+        <div class="row g-4 align-items-start">
+            <div class="col-12 col-lg-8">
+                <section class="form-panel lesson-request-form-panel"
+                         aria-labelledby="lesson-request-details-heading">
+                    <h2 class="h4 mb-3" id="lesson-request-details-heading">Lesson details</h2>
+                    <form method="post" class="lesson-request-form">
+                        {% csrf_token %}
+                        {% include "shared/form_fields.html" with form=form %}
+                        <div class="lesson-request-form-actions">
+                            <button class="btn btn-primary" type="submit">
+                                Send lesson request
+                            </button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+
+            <aside class="col-12 col-lg-4" aria-label="Tutor and request information">
+                <section class="surface-panel lesson-request-tutor mb-3"
+                         aria-labelledby="lesson-request-tutor-heading">
+                    <p class="eyebrow mb-2">Tutor</p>
+                    <h2 class="h5 mb-2" id="lesson-request-tutor-heading">
+                        {{ tutor.user.public_name }}
+                    </h2>
+                    {% if tutor.summary %}
+                        <p class="text-body-secondary">{{ tutor.summary }}</p>
+                    {% endif %}
+                    <a href="{% url 'tutors:public_profile' tutor.public_id %}">
+                        View full tutor profile
+                    </a>
+                </section>
+
+                <section class="surface-panel lesson-request-next"
+                         aria-labelledby="lesson-request-next-heading">
+                    <h2 class="h5 mb-3" id="lesson-request-next-heading">What happens next</h2>
+                    <ol class="lesson-request-steps">
+                        <li>Choose the student and lesson details.</li>
+                        <li>The tutor reviews your request.</li>
+                        <li>
+                            Check <a href="{% url 'bookings:my_schedule' %}">My schedule</a>
+                            for the response and lesson status.
+                        </li>
+                    </ol>
+                    <p class="small text-body-secondary mb-0">
+                        The total fee will appear in the lesson details after you send your request.
+                    </p>
+                    {% if user.role == "PARENT" %}
+                        <p class="small text-body-secondary mt-3 mb-0">
+                            Choose the child who will attend. Only children with a current approved link
+                            are available.
+                        </p>
+                    {% endif %}
+                </section>
+            </aside>
+        </div>
+    </div>
 {% endblock %}

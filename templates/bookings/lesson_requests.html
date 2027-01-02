@@ -3,51 +3,121 @@
 {% block title %}Lesson requests | Tutoring{% endblock %}
 
 {% block content %}
-    <h1>Lesson requests</h1>
-    <p>Review the time, subject and price before accepting or declining.</p>
+    <header class="page-heading d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-4">
+        <div>
+            <p class="eyebrow mb-2">Tutor workspace</p>
+            <h1>Lesson requests</h1>
+            <p class="mb-2">
+                Review the proposed date, student and fee before responding. Requests with a past start time are marked expired.
+            </p>
+            {% if lessons %}
+                <p class="small text-body-secondary mb-0">
+                    {{ lessons|length }} request{{ lessons|length|pluralize }} in your queue.
+                </p>
+            {% endif %}
+        </div>
+        <a class="btn btn-outline-primary" href="{% url 'bookings:my_schedule' %}">
+            View my schedule
+        </a>
+    </header>
+
     {% if lessons %}
-        <div class="list-group">
+        <section class="lesson-request-list" aria-label="Lesson requests">
             {% for lesson in lessons %}
-                <article class="list-group-item">
-                    <h2 class="h5">
-                        {{ lesson.student.public_name }}
-                        — {{ lesson.student_age_group }}
-                    </h2>
-                    {% if lesson.booked_by.role == "PARENT" %}
-                        <p>Booked by {{ lesson.booked_by.public_name }}</p>
-                    {% endif %}
-                    <p>
-                        {{ lesson.subject.name }} — {{ lesson.get_level_display }}
-                    </p>
-                    <p>
-                        {{ lesson.start_at|date:"l j F Y, H:i" }} UK time;
-                        {{ lesson.duration_minutes }} minutes
-                    </p>
-                    <p>
-                        £{{ lesson.price_per_hour|floatformat:2 }} per hour
-                        (£{{ lesson.amount|floatformat:2 }} total)
-                    </p>
-                    {% if lesson.is_expired %}
-                        <p class="text-body-secondary">Expired — the start time has passed.</p>
-                    {% else %}
-                        <div class="d-flex gap-2">
-                            <a class="btn btn-success btn-sm"
-                               href="{% url 'bookings:respond_to_lesson' lesson.pk 'accept' %}">
-                                Accept
-                            </a>
-                            <a class="btn btn-outline-danger btn-sm"
-                               href="{% url 'bookings:respond_to_lesson' lesson.pk 'decline' %}">
-                                Decline
-                            </a>
+                <article class="lesson-request surface-panel">
+                    <div class="lesson-request-main">
+                        <div class="lesson-request-heading">
+                            <div>
+                                <p class="lesson-request-label mb-1">Student</p>
+                                <h2 class="lesson-request-student">{{ lesson.student.public_name }}</h2>
+                            </div>
+                            {% if lesson.student_age_group == "Under 18" %}
+                                <span class="badge text-bg-warning lesson-request-age">
+                                    {{ lesson.student_age_group }}
+                                </span>
+                            {% else %}
+                                <span class="badge text-bg-light text-dark border lesson-request-age">
+                                    {{ lesson.student_age_group }}
+                                </span>
+                            {% endif %}
                         </div>
-                    {% endif %}
+
+                        <p class="lesson-request-subject">
+                            {{ lesson.subject.name }} <span aria-hidden="true">·</span>
+                            {{ lesson.get_level_display }}
+                        </p>
+
+                        <dl class="lesson-request-details">
+                            <div>
+                                <dt>Proposed date and time</dt>
+                                <dd>
+                                    <time datetime="{{ lesson.start_at|date:'c' }}">
+                                        {{ lesson.start_at|date:"l j F Y, H:i T" }}
+                                    </time>
+                                    <span class="text-muted d-block">UK local time</span>
+                                </dd>
+                            </div>
+                            <div>
+                                <dt>Duration</dt>
+                                <dd>{{ lesson.duration_minutes }} minutes</dd>
+                            </div>
+                            {% if lesson.booked_by.role == "PARENT" %}
+                                <div>
+                                    <dt>Booked by</dt>
+                                    <dd>{{ lesson.booked_by.public_name }}</dd>
+                                </div>
+                            {% endif %}
+                            <div>
+                                <dt>Hourly rate</dt>
+                                <dd>£{{ lesson.price_per_hour|floatformat:2 }} per hour</dd>
+                            </div>
+                            <div class="lesson-request-total">
+                                <dt>Total lesson fee</dt>
+                                <dd>£{{ lesson.amount|floatformat:2 }}</dd>
+                            </div>
+                        </dl>
+
+                        <a class="lesson-request-detail-link"
+                           href="{% url 'bookings:lesson_detail' lesson.pk %}">
+                            View lesson details
+                        </a>
+                    </div>
+
+                    <div class="lesson-request-response"
+                         role="group"
+                         aria-label="Response options for {{ lesson.student.public_name }}">
+                        {% if lesson.is_expired %}
+                            <span class="badge text-bg-secondary">Expired</span>
+                            <p class="lesson-request-expired mb-0" role="status">
+                                The start time has passed, so this request can no longer be accepted or declined.
+                            </p>
+                        {% else %}
+                            <span class="badge text-bg-primary">Awaiting your response</span>
+                            <div class="lesson-request-actions">
+                                <a class="btn btn-primary"
+                                   aria-label="Accept lesson request from {{ lesson.student.public_name }}"
+                                   href="{% url 'bookings:respond_to_lesson' lesson.pk 'accept' %}">
+                                    Accept
+                                </a>
+                                <a class="btn btn-outline-danger"
+                                   aria-label="Decline lesson request from {{ lesson.student.public_name }}"
+                                   href="{% url 'bookings:respond_to_lesson' lesson.pk 'decline' %}">
+                                    Decline
+                                </a>
+                            </div>
+                        {% endif %}
+                    </div>
                 </article>
             {% endfor %}
-        </div>
+        </section>
     {% else %}
-        <div class="surface-empty" role="status">
-            <h2 class="h5">You’re all caught up</h2>
-            <p class="mb-0">New lesson requests will appear here.</p>
-        </div>
+        <section class="surface-empty lesson-requests-empty" aria-labelledby="lesson-requests-empty-heading">
+            <p class="eyebrow mb-2">Request queue</p>
+            <h2 class="h5" id="lesson-requests-empty-heading">You’re all caught up</h2>
+            <p>New lesson requests will appear here when a student or parent asks to book a lesson.</p>
+            <a class="btn btn-outline-primary" href="{% url 'bookings:my_schedule' %}">
+                View my schedule
+            </a>
+        </section>
     {% endif %}
 {% endblock %}

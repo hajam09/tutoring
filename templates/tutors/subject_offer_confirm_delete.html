@@ -10,7 +10,7 @@
             This is your last subject offer. Deleting it will unpublish your profile.
         </p>
     {% endif %}
-    <form method="post">
+    <form method="post" class="form-panel col-12 col-lg-7">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <button class="btn btn-danger" type="submit">Confirm delete</button>

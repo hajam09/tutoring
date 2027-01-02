@@ -6,7 +6,7 @@
     <h1>Action not allowed</h1>
     {% if user.is_authenticated and not user.is_email_verified %}
         <p>Verify your email address before continuing.</p>
-        <a href="{% url 'accounts:resend_verification' %}">
+        <a class="btn btn-outline-primary" href="{% url 'accounts:resend_verification' %}">
             Resend verification email
         </a>
     {% elif user.role == "STUDENT" %}

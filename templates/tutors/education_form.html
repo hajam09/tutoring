@@ -4,7 +4,7 @@
 
 {% block content %}
     <h1>{{ title }}</h1>
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-7 vstack gap-3">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <div class="d-flex gap-2">

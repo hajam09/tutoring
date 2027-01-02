@@ -5,7 +5,7 @@
 {% block content %}
     <h1>Withdraw badge application</h1>
     <p>Withdraw your pending application for {{ application.badge_type.name }}?</p>
-    <form method="post" class="vstack gap-3">
+    <form method="post" class="form-panel col-12 col-lg-7 vstack gap-3">
         {% csrf_token %}
         {% include "shared/form_fields.html" with form=form %}
         <div class="d-flex gap-2">

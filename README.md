@@ -39,24 +39,31 @@ your mail provider. Keep credentials out of source control.
 ## Local demo data
 
 With `DEBUG=True`, create repeatable, Faker-generated tutor, student and parent
-accounts with `python manage.py bake`. It creates 100 accounts by default;
-use `--users 20` to change the total or specify exact role counts with
-`--tutors 5 --students 12 --parents 3`. Use `--seed 7` for a repeatable
-dataset. Per-user related record targets can be set independently with
-`--education-per-tutor`, `--qualifications-per-tutor`,
-`--subject-offers-per-tutor`, `--availability-slots-per-tutor`,
-`--favourites-per-student`, and `--parent-links-per-minor`. For example:
+accounts with `python manage.py bake`. It creates 20 accounts by default (5
+tutors, 10 students and 5 parents). Use `--users 20` to choose a total split
+or set exact role counts with `--tutors 5 --students 12 --parents 3`.
+Use `--seed 7` for a repeatable dataset. Set role and per-owner record targets
+independently; supported targets include education, qualifications, subject
+offers, availability, features, badges, favourites, parent links, completed
+lessons, lesson requests, reschedules, conversations, messages, questions,
+reviews, comments, reactions, reports and notifications. Set shared reference
+data totals with `--subjects`, `--teaching-features` and `--badge-types`.
+For example:
 
 ```powershell
 python manage.py bake --tutors 20 --students 200 --parents 40 `
   --education-per-tutor 3 --qualifications-per-tutor 4 `
   --subject-offers-per-tutor 5 --availability-slots-per-tutor 8 `
-  --favourites-per-student 3 --batch-size 2000 --seed 7
+  --favourites-per-student 3 --lesson-requests-per-tutor 2 `
+  --batch-size 2000 --seed 7
 ```
 
-Generated accounts use `Tutoring-demo-123!` by default; override it with
-`--password`. The command uses batched inserts, does not delete existing
-accounts, and can be rerun with the same seed to top up per-user record targets.
+Use `python manage.py bake --help` for every available count option. The
+`--minor-student-ratio` option controls the share of students aged 13–17;
+generated students are never younger than 13. Generated accounts use
+`Tutoring-demo-123!` by default; override it with `--password`. The command
+uses batched inserts, does not delete existing accounts, and can be rerun with
+the same seed to top up per-owner record targets.
 
 The Terms and Privacy pages currently contain marked placeholders, not final
 legal wording. Increment `TERMS_VERSION` or `PRIVACY_NOTICE_VERSION` when the
